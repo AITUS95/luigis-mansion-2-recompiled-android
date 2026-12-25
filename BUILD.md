@@ -26,6 +26,36 @@ Linux uses Vulkan by default. To try the software renderer for one session, run 
 
 On other x86-64 distributions, install the equivalent development packages and compile locally against that distribution's libraries. Ubuntu's package names are used in the example above.
 
+## Building for Android (experimental)
+
+The Android port targets 64-bit ARM phones with Vulkan 1.1 and Android 9 or newer. You build the APK on an x86-64 Linux PC, because it contains code generated from your own cartridge. Keep that APK to yourself.
+
+Install the Linux build dependencies above, a JDK 17 (`sudo apt install openjdk-17-jdk`), and the Android command-line tools. Then install the SDK packages.
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" \
+  "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.6"
+```
+
+Build the APK, install it, and copy the game image to the phone.
+
+```bash
+bash scripts/build_android.sh --cartridge "/path/to/LM2-EUR.3ds"
+"$ANDROID_HOME/platform-tools/adb" install -r dist/android/LuigisMansion2.apk
+"$ANDROID_HOME/platform-tools/adb" push dist/android/LM2-EUR.cxi /sdcard/Download/
+```
+
+On its first start the app asks for `LM2-EUR.cxi` and copies it into its own folder. You can then delete the copy in Downloads. The on-screen controls disappear while a controller is connected. The `<>` button swaps the two screens. The log of the last run is `Android/data/local.lgm2.nativeport/files/log.txt`.
+
+Uninstalling the app deletes its saves.
+
+### Current limits
+
+- ARM64 has no specialized Vulkan vertex shaders yet, because DXC has no Android library. The CPU transforms the vertices with NEON.
+- The x64 vertex shader JIT is not available. The interpreter handles every program.
+
 ## Building for Windows x64
 
 You need Windows x64, Visual Studio with the **Desktop development with C++** workload, the Windows SDK, CMake and Ninja, and Python 3.11 or later on your PATH. The preparation script downloads and verifies the build dependencies in `build/upstream`, including those for the accelerated Vulkan renderer.

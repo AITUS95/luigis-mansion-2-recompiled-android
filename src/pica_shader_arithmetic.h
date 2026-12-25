@@ -3,7 +3,13 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#if defined(__aarch64__)
+// SSE's min/max return the second operand for NaN, which the PICA200 also does.
+#define SSE2NEON_PRECISE_MINMAX 1
+#include <sse2neon.h>
+#else
 #include <immintrin.h>
+#endif
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif
@@ -27,7 +33,7 @@ constexpr auto shader_swizzles() {
 
 constexpr auto SWIZZLE_BYTES = shader_swizzles();
 
-#ifndef _MSC_VER
+#if !defined(_MSC_VER) && !defined(__aarch64__)
 __attribute__((target("ssse3")))
 #endif
 inline __m128 shuffle_shader_operand(__m128 value, const __m128i *order) {
@@ -87,6 +93,8 @@ void run_arithmetic(const ShaderSetup &s, uint32_t pc, uint32_t ins, Vec4 const 
         int cpu[4];
         __cpuid(cpu, 1);
         return (cpu[2] & (1 << 9)) != 0;
+#elif defined(__aarch64__)
+        return true; // a single NEON table lookup
 #else
         return __builtin_cpu_supports("ssse3") != 0;
 #endif

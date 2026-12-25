@@ -1,0 +1,67 @@
+plugins {
+    id 'com.android.application'
+}
+
+def repo = rootProject.projectDir.parentFile
+def sdl = new File(repo, 'build/upstream/SDL3-3.4.0-linux/android-project/app/src/main')
+def font = new File(repo, 'extracted/shared-font.bcfnt')
+def runtimeOnly = project.hasProperty('runtimeOnly')
+
+if (!sdl.directory) {
+    throw new GradleException('Run scripts/build_android.sh, which prepares the dependencies first')
+}
+
+// Only the generated font goes into the APK. The player imports the cartridge image on the phone.
+def fontAssets = layout.buildDirectory.dir('font-assets')
+def copyFont = tasks.register('copyFont', Sync) {
+    from(font)
+    into(fontAssets)
+}
+
+android {
+    namespace 'org.libsdl.app' // SDL's activity looks up its resources here
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'local.lgm2.nativeport'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName new File(repo, 'VERSION').text.trim()
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', '-DLGM2_FAST_BUILD=OFF',
+                        "-DLGM2_RUNTIME_TEST_ONLY=${runtimeOnly ? 'ON' : 'OFF'}"
+                targets 'LuigisMansion2', 'SDL3-shared'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug // built and installed by the player
+        }
+    }
+    sourceSets.main {
+        java.srcDir new File(sdl, 'java')
+        res.srcDir new File(sdl, 'res')
+        assets.srcDir fontAssets
+    }
+    externalNativeBuild {
+        cmake {
+            path new File(repo, 'CMakeLists.txt')
+            version '3.31.6'
+        }
+    }
+    lint {
+        checkReleaseBuilds false
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn copyFont
+}

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "build" / "upstream"
 CLOCKWORK = "3047d9e990be4ac2c84174cb570dfec569c882e9"
+SSE2NEON_ARCHIVE = "sse2neon-1.8.0"
 XBYAK = "df112862583c2d327c1d9782fd28f53aa675f11d"
 FONT = "f470e0c9d341db73b8a24880295d2eab4cd81660"
 CODE_HASH = "feeaa71350c2712c5402fbeefa9be4aaed0a77442df43af0c14326b2524ca2c8"
@@ -65,6 +66,10 @@ def dependencies():
     xbyak = github_zip("xbyak-pinned.zip", "herumi/xbyak", XBYAK,
                        "b0e8d74a5813d4c4d2baa550b889b7f7c2696e471dfb8de1554ce47f7e52d7f8")
     unpack_zip(xbyak, f"xbyak-{XBYAK}", f"xbyak-{XBYAK}", "xbyak/xbyak.h")
+    sse2neon = fetch("sse2neon-1.8.0.zip",
+                     "https://codeload.github.com/DLTcollab/sse2neon/zip/refs/tags/v1.8.0",
+                     "206d82d6d79fa1ca57f108b69a84d3a447ffe080a189ad5bd8201b4c5f2a262d")
+    unpack_zip(sse2neon, SSE2NEON_ARCHIVE, SSE2NEON_ARCHIVE, "sse2neon.h")
     sdl = fetch("SDL3-3.4.0.tar.gz",
                 "https://github.com/libsdl-org/SDL/releases/download/release-3.4.0/SDL3-3.4.0.tar.gz",
                 "082cbf5f429e0d80820f68dc2b507a94d4cc1b4e70817b119bbb8ec6a69584b8")

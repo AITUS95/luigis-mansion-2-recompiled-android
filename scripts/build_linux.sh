@@ -20,7 +20,8 @@ ctest --test-dir "$build" --output-on-failure --no-tests=error
 if [[ "$ci" == OFF ]]; then
     dist="$root/dist/linux-x64"
     mkdir -p "$dist"
-    cp "$build/LuigisMansion2" "$build/libdxcompiler.so" \
+    cp "$build/LuigisMansion2" \
         "$root/extracted/LM2-EUR.cxi" "$root/extracted/shared-font.bcfnt" "$dist/"
+    if [[ -f "$build/libdxcompiler.so" ]]; then cp "$build/libdxcompiler.so" "$dist/"; fi
     printf 'Run %s/LuigisMansion2\n' "$dist"
 fi

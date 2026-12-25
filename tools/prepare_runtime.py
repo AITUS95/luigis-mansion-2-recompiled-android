@@ -29,7 +29,7 @@ def prepare(upstream, output):
     change(sdl, [
         ('#include "handoff.h"\n', ""),
         ('#include "launcher.h"\n', ""),
-        ('#include "settings.h"\n', '#include "settings.h"\n#include "controls_menu.h"\n'),
+        ('#include "settings.h"\n', '#include "settings.h"\n#include "controls_menu.h"\n#include "touch_controls.h"\n'),
         (span(sdl, "bool hand_off_or_explain", "void run(void (*start)"), ""),
         ("const char *cli_dump, bool force_launcher, bool play", "const char *cli_dump"),
         ("        if (std::string problem; !hand_off_or_explain(cli_dump, &problem)) fatal(\"%s\", problem.c_str());\n", ""),
@@ -135,9 +135,41 @@ uint32_t digital_buttons(Pressed pressed, int16_t &cx, int16_t &cy) {
     }
 };
 
+// The part of the window clear of rounded corners and the camera, in pixels.
+SDL_FRect touch_area(SDL_Window *window) {
+    int width = 0, height = 0;
+    SDL_GetWindowSizeInPixels(window, &width, &height);
+    SDL_Rect safe{};
+    if (!SDL_GetWindowSafeArea(window, &safe) || safe.w <= 0 || safe.h <= 0) return {0, 0, float(width), float(height)};
+    const float density = SDL_GetWindowPixelDensity(window);
+    return {safe.x * density, safe.y * density, safe.w * density, safe.h * density};
+}
+
+#ifdef __ANDROID__
+// SDL stops the window's thread while the app is in the background. The guest runs on its own
+// threads, so it waits here at its next frame instead of playing on unseen.
+std::atomic<bool> in_background{false};
+
+bool SDLCALL watch_background(void *, SDL_Event *event) {
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) in_background = true;
+    if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) in_background = false, in_background.notify_all();
+    return true;
+}
+void wait_for_foreground() { in_background.wait(true); }
+#else
+void wait_for_foreground() {}
+#endif
+
 SDL_ScaleMode scale_mode() {"""),
+        ("void present(int screen, const uint8_t *rgba, int width, int height) {\n",
+         "void present(int screen, const uint8_t *rgba, int width, int height) {\n    wait_for_foreground();\n"),
+        ("void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height) {\n",
+         "void present_gpu(int screen, SDL_GPUTexture *texture, int width, int height) {\n    wait_for_foreground();\n"),
+        ("    s.load();\n    if (cli_dump) {",
+         "    s.load();\n#ifdef __ANDROID__\n    SDL_AddEventWatch(watch_background, nullptr);\n#endif\n    if (cli_dump) {"),
         ("    std::vector<SDL_Gamepad *> pads;", """    std::vector<SDL_Gamepad *> pads;
     GamepadTouch pad_touch;
+    TouchControls touch_controls;
     ControlsMenu controls_menu;
     if (!controls_menu.init(window, renderer)) LOG("Cannot initialize the controls menu: %s", SDL_GetError());
     bool swap_was_pressed = false;"""),
@@ -158,7 +190,9 @@ SDL_ScaleMode scale_mode() {"""),
             const bool *keys = SDL_GetKeyboardState(nullptr);
             float mx, my, lx = 0, ly = 0, tx = 0, ty = 0;
             const auto mouse = SDL_GetMouseState(&mx, &my);
-            const auto mouse_buttons = controls_menu.captures_mouse(mx, my) ? 0u : mouse;
+            const bool touch_enabled = TouchControls::enabled();
+            // SDL also reports the first finger as a mouse
+            const auto mouse_buttons = touch_enabled || controls_menu.captures_mouse(mx, my) ? 0u : mouse;
             const bool on_touch_screen = SDL_RenderCoordinatesFromWindow(renderer, mx, my, &lx, &ly) &&
                                          layout.touch_at(lx, ly, tx, ty);
             const bool mouse_touch = on_touch_screen && mouse_pressed(mouse_buttons, s.mouse[C_TOUCH]);
@@ -169,6 +203,32 @@ SDL_ScaleMode scale_mode() {"""),
             for (SDL_Gamepad *pad : pads) {
                 in.buttons |= gamepad_buttons(pad, in.circle_x, in.circle_y);
                 swap_pressed |= pad_pressed(pad, s.pad[C_SWAP_SCREENS]);
+            }
+            if (touch_enabled) {
+                SDL_FRect bottom{};
+                if (layout.shown[1]) {
+                    const SDL_FRect &r = layout.rect[1];
+                    float right = 0, lower = 0;
+                    SDL_RenderCoordinatesToWindow(renderer, r.x, r.y, &bottom.x, &bottom.y);
+                    SDL_RenderCoordinatesToWindow(renderer, r.x + r.w, r.y + r.h, &right, &lower);
+                    const float density = SDL_GetWindowPixelDensity(window);
+                    bottom = {bottom.x * density, bottom.y * density, (right - bottom.x) * density,
+                              (lower - bottom.y) * density};
+                }
+                const auto touch = touch_controls.update(TouchControls::fingers(window), touch_area(window), bottom,
+                                                         pads.empty());
+                in.buttons |= touch.buttons;
+                swap_pressed |= touch.swap_screens;
+                if (touch.stick_x != 0 || touch.stick_y != 0) {
+                    in.circle_x = int16_t(touch.stick_x * CIRCLE_MAX);
+                    in.circle_y = int16_t(touch.stick_y * CIRCLE_MAX);
+                }
+                if (touch.touching) {
+                    const SDL_FRect &r = layout.src[1];
+                    in.touching = true;
+                    in.touch_x = uint16_t(r.x + (touch.touch_x - bottom.x) * r.w / bottom.w);
+                    in.touch_y = uint16_t(r.y + (touch.touch_y - bottom.y) * r.h / bottom.h);
+                }
             }
             pad_touch.update(pads, layout, in, key_pressed(keys, s.keys[C_TOUCH]));
             if (mouse_touch) {
@@ -185,6 +245,11 @@ SDL_ScaleMode scale_mode() {"""),
 """),
         ("        if (!message.empty() && SDL_GetTicks() < message_until)",
          "        if (!controls_menu.blocks_gameplay()) pad_touch.draw(renderer, layout);\n"
+         "        if (TouchControls::enabled() && pads.empty() && !controls_menu.blocks_gameplay()) {\n"
+         "            SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);\n"
+         "            touch_controls.draw(renderer, touch_area(window));\n"
+         "            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);\n"
+         "        }\n"
          "        if (!message.empty() && SDL_GetTicks() < message_until)"),
         ("        // YW2_WINDOW_SCREENSHOT=", "        controls_menu.draw(renderer, s);\n        // YW2_WINDOW_SCREENSHOT="),
     ])
@@ -292,6 +357,27 @@ SDL_ScaleMode scale_mode() {"""),
     ])
     kernel = src / "kernel" / "kernel.cpp"
     change(kernel, [
+        ('#include <random>\n', '#include <random>\n#ifdef __ANDROID__\n#include <cstring>\n#include <pthread.h>\n#endif\n'),
+        ("        t->host = std::thread(thread_main, t);", """#ifdef __ANDROID__
+        // Recompiled code nests as deeply as the guest's calls, and Android threads get 1 MiB.
+        pthread_attr_t attributes;
+        pthread_attr_init(&attributes);
+        pthread_attr_setstacksize(&attributes, 8 << 20);
+        auto *start = new std::shared_ptr<Thread>(t);
+        pthread_t host;
+        const int error = pthread_create(&host, &attributes, [](void *argument) -> void * {
+            std::unique_ptr<std::shared_ptr<Thread>> owned(static_cast<std::shared_ptr<Thread> *>(argument));
+            auto thread = *owned;
+            owned.reset();
+            thread_main(thread);
+            return nullptr;
+        }, start);
+        pthread_attr_destroy(&attributes);
+        if (error) fatal("could not start a guest thread: %s", std::strerror(error));
+        pthread_detach(host);
+#else
+        t->host = std::thread(thread_main, t);
+#endif"""),
         ("    // WIFI_MACADDR:", """    // LM2 polls the PTM readiness byte before querying RUNNING_HW.
     // The earlier cases supply the game's retail hardware identity.
     *mem::ptr(mem::SHARED_PAGE + 0x86) = 1;

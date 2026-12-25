@@ -11,9 +11,15 @@
 #include "save_storage.h"
 
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#include <SDL3/SDL_main.h>
+#include "android_setup.h"
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
+#elif defined(LGM2_BUILTIN_SHA256)
+#include "sha256.h"
 #else
 #include <openssl/sha.h>
 #endif
@@ -42,6 +48,9 @@ void check_original_code(const std::vector<uint8_t> &code) {
     auto status = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(code.data()),
                              static_cast<ULONG>(code.size()), hash.data(), static_cast<ULONG>(hash.size()));
     const bool hashed = status >= 0;
+#elif defined(LGM2_BUILTIN_SHA256)
+    hash = sha256(code.data(), code.size());
+    const bool hashed = true;
 #else
     const bool hashed = SHA256(code.data(), code.size(), hash.data()) != nullptr;
 #endif
@@ -76,6 +85,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     log_cfg::init();
+#ifdef __ANDROID__
+    const std::string cartridge = lm2::prepare_android();
+    if (peek_program_id(cartridge) != europe_title) fatal("The imported game file is damaged. Clear the app's data and import it again.");
+    frontend::run(play, cartridge.c_str());
+#endif
     const char *base = SDL_GetBasePath();
     const auto executable_dir = std::filesystem::path(base ? base : ".");
     auto default_path = executable_dir / "LM2-EUR.cxi";

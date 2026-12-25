@@ -21,6 +21,11 @@
 - F4 opened the Controls menu. The test changed and saved a keyboard binding through the mouse and changed and saved a gamepad binding through a virtual Xbox controller. The bunker produced non-silent audio with distinct left and right channels at the SDL output.
 - The virtual machine has no hardware GPU. Vulkan via llvmpipe ran at about 1–2 FPS in the first animated frames and later stopped presenting new game frames during the introduction. The software renderer reached about 3 FPS in the first animation and 0.2–0.4 FPS in the bunker. In-mission performance and physical gamepad and audio devices still need testing on a Linux PC.
 
+## ARM64 and Android
+
+- The runtime builds for ARM64 Linux without cartridge-derived code. Under QEMU it passes 11,781 vertex interpreter comparisons with the reference, the SHA-256 vectors, and the touch control tests.
+- Gameplay, rendering, audio, and frame rate on a phone are untested.
+
 ## Remaining validation
 
 Early Vulkan tests showed artifacts on the garden floor, steps, and gate. The first build defaulted to software rendering with Direct3D 11 display to avoid those artifacts. Completing A-1, saving its progress, later missions, and ScareScraper still need testing. The port uses a replacement system font.
