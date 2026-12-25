@@ -1357,7 +1357,7 @@ def phone_gpu(src):
         ("    size &= ~15u;\n", "    if (gpu::halves_copy(in, out, size, in_line, out_line)) return;\n    size &= ~15u;\n"),
     ])
     change(src / "video" / "pica.cpp", [
-        ("#include <mutex>\n", "#include <mutex>\n#ifdef __ANDROID__\n#include <sched.h>\n#include <format>\n#include <fstream>\n#endif\n"),
+        ("#include <mutex>\n", "#include <mutex>\n#include <array>\n#ifdef __ANDROID__\n#include <sched.h>\n#include <format>\n#include <fstream>\n#endif\n"),
         ("void run_command_list(uint32_t addr, uint32_t size) {\n",
          "#ifdef __ANDROID__\n"
          "// Android leaves this thread on a middling core at a middling clock, though frames wait for it.\n"
