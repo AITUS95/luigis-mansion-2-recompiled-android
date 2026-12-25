@@ -1236,6 +1236,303 @@ Vertex shade(const Vec4 attrs[16], const OutputMap &map, CompiledVertex compiled
 """),
     ])
 
+    phone_gpu(src)
+
+
+# The game draws the top screen in two 256x416 halves at twice the vertical resolution and joins
+# them with ten transfers and copies. Doing those on the CPU needs two GPU readbacks a frame, which
+# stall a phone for longer than the frame lasts. halves.inc joins the images on the GPU instead.
+def phone_gpu(src):
+    gpu = src / "video" / "gpu" / "gpu.cpp"
+    change(gpu, [
+        ("bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {\n",
+         '#include "pica_gpu_halves.inc"\n\n'
+         "bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {\n"),
+        ("    if (!ok || !size) return;\n    uint32_t p = to_physical(addr);\n",
+         "    if (!ok || !size) return;\n    uint32_t p = to_physical(addr);\n    write_back_halves(p, p + size);\n"),
+        ("    lcd.erase(addr); // an LCD buffer",
+         "    for (auto &[start, frames] : lcd)\n"
+         "        if (start == addr || (start > addr && start - addr < size)) frames.latest = -1;\n"
+         "    halves_overwritten(p, p + size);\n"
+         "    // an LCD buffer"),
+        ("void begin_list() {\n", "void begin_list() {\n    limit_queued_frames();\n"),
+        # SDL guards a buffer's upload for one kind of use only. One buffer that is both vertex and
+        # storage buffer lets shaders read old constants, which a phone's GPU doesn't survive.
+        ("std::vector<uint32_t> native_data, batch_indices;\n",
+         "std::vector<uint32_t> native_data, batch_indices, packed_vertices;\n"),
+        ("void upload_indexed(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **data, SDL_GPUBuffer **indices) {\n",
+         "void upload_indexed(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer **data, SDL_GPUBuffer **indices, SDL_GPUBuffer **packed) {\n"),
+        ("    const uint32_t index_bytes = uint32_t(batch_indices.size() * sizeof(uint32_t));\n",
+         "    const uint32_t index_bytes = uint32_t(batch_indices.size() * sizeof(uint32_t));\n"
+         "    const uint32_t packed_bytes = uint32_t(packed_vertices.size() * sizeof(uint32_t));\n"),
+        ("SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, data_bytes + index_bytes, 0}",
+         "SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, data_bytes + index_bytes + packed_bytes, 0}"),
+        ("SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX, data_bytes, 0}",
+         "SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, data_bytes, 0}"),
+        ("    if (data_bytes) *data = SDL_CreateGPUBuffer(dev, &data_info);\n",
+         "    if (data_bytes) *data = SDL_CreateGPUBuffer(dev, &data_info);\n"
+         "    SDL_GPUBufferCreateInfo packed_info{SDL_GPU_BUFFERUSAGE_VERTEX, packed_bytes, 0};\n"
+         "    if (packed_bytes) *packed = SDL_CreateGPUBuffer(dev, &packed_info);\n"),
+        ("(data_bytes && !*data) || !*indices)", "(data_bytes && !*data) || (packed_bytes && !*packed) || !*indices)"),
+        ("    std::memcpy(mapped + data_bytes, batch_indices.data(), index_bytes);\n",
+         "    std::memcpy(mapped + data_bytes, batch_indices.data(), index_bytes);\n"
+         "    if (packed_bytes) std::memcpy(mapped + data_bytes + index_bytes, packed_vertices.data(), packed_bytes);\n"),
+        ("    SDL_UploadToGPUBuffer(copy, &index_source, &index_dest, false);\n",
+         "    SDL_UploadToGPUBuffer(copy, &index_source, &index_dest, false);\n"
+         "    SDL_GPUTransferBufferLocation packed_source{transfer, data_bytes + index_bytes};\n"
+         "    SDL_GPUBufferRegion packed_dest{*packed, 0, packed_bytes};\n"
+         "    if (packed_bytes) SDL_UploadToGPUBuffer(copy, &packed_source, &packed_dest, false);\n"),
+        ("        u.attributes[0] = append_native(nullptr, (size_t(raw.bytes) + 15) / 16 * 4);\n"
+         "        std::memcpy(native_data.data() + u.attributes[0] / 4, raw.data, raw.bytes);\n",
+         "        const size_t begin = packed_vertices.size();\n"
+         "        u.attributes[0] = uint32_t(begin * sizeof(uint32_t));\n"
+         "        packed_vertices.resize(begin + (size_t(raw.bytes) + 15) / 16 * 4);\n"
+         "        std::memcpy(packed_vertices.data() + begin, raw.data, raw.bytes);\n"),
+        ("    return {native_data.data() + u.attributes[0] / 4, batch_indices.data()",
+         "    return {(use_raw ? packed_vertices : native_data).data() + u.attributes[0] / 4, batch_indices.data()"),
+        ("    SDL_GPUBuffer *native_buffer = nullptr, *index_buffer = nullptr;\n"
+         "    upload_indexed(cmd, &native_buffer, &index_buffer);\n",
+         "    SDL_GPUBuffer *native_buffer = nullptr, *index_buffer = nullptr, *packed_buffer = nullptr;\n"
+         "    upload_indexed(cmd, &native_buffer, &index_buffer, &packed_buffer);\n"),
+        ("SDL_GPUBufferBinding vb{native_buffer, d.native_uniforms.attributes[0]};",
+         "SDL_GPUBufferBinding vb{packed_buffer, d.native_uniforms.attributes[0]};"),
+        ("    if (index_buffer) SDL_ReleaseGPUBuffer(dev, index_buffer);\n",
+         "    if (index_buffer) SDL_ReleaseGPUBuffer(dev, index_buffer);\n"
+         "    if (packed_buffer) SDL_ReleaseGPUBuffer(dev, packed_buffer);\n    packed_vertices.clear();\n"),
+        ("void vblank() {\n", "void vblank() {\n    refreshes++;\n"),
+        ("bool fit_viewport(DrawRec &d);\n\nvoid begin_list()",
+         "bool fit_viewport(DrawRec &d);\nvoid limit_queued_frames();\n\nvoid begin_list()"),
+        ("bool native_program_cached = false;\n", "bool native_program_cached = false;\nsize_t native_floats = ~size_t(0); // where native_data has the last constants\n"),
+        ("    native_data.clear();\n", "    native_data.clear();\n    native_floats = ~size_t(0);\n"),
+        ("    u.program[2] = append_native(vs.f, sizeof(vs.f) / 4);\n",
+         "    if (native_floats == ~size_t(0) || std::memcmp(native_data.data() + native_floats / 4, vs.f, sizeof(vs.f)))\n"
+         "        native_floats = append_native(vs.f, sizeof(vs.f) / 4);\n"
+         "    u.program[2] = uint32_t(native_floats);\n"),
+        ("native && vertex_count >= 256)", "native && vertex_count >= NATIVE_VERTICES)"),
+    ])
+    # A VBlank interrupt is skipped once 0x20 are waiting, as the console does. Otherwise a long stall
+    # fills the queue with them, the end of a transfer is dropped and the game waits for it forever.
+    change(src / "hle" / "gsp.cpp", [
+        ("        if (screen == 0) frames_rendered++;\n",
+         "        if (screen == 0) {\n"
+         "            frames_rendered++;\n"
+         "            lasted[std::min(vblank_count - last_swap, 5u)]++;\n"
+         "            last_swap = vblank_count;\n"
+         "        }\n"),
+        ("    uint32_t frames_rendered = 0;", "    uint32_t vblank_count = 0, last_swap = 0, lasted[6] = {}; // how many refreshes frames stay up\n"
+         "    uint32_t frames_rendered = 0;"),
+        ("            frames_rendered = 0;\n        }\n",
+         "            LOG(\"frames shown for 1, 2, 3, 4, more refreshes: %u %u %u %u %u\", lasted[1], lasted[2], lasted[3], lasted[4],\n"
+         "                lasted[5]);\n"
+         "            std::fill(std::begin(lasted), std::end(lasted), 0);\n"
+         "            frames_rendered = 0;\n        }\n"),
+        ("            pica::gpu::vblank();\n", "            vblank_count++;\n            pica::gpu::vblank();\n"),
+        ("            if (count >= 0x34) {\n",
+         "            if (count >= 0x20 && (irq == PDC0 || irq == PDC1)) {\n"
+         "                uint32_t missed;\n"
+         "                uint8_t *counter = q + (irq == PDC0 ? 4 : 8);\n"
+         "                std::memcpy(&missed, counter, 4);\n"
+         "                missed++;\n"
+         "                std::memcpy(counter, &missed, 4);\n"
+         "                continue;\n"
+         "            }\n"
+         "            if (count >= 0x34) {\n"),
+    ])
+    header = src / "video" / "gpu" / "gpu.h"
+    change(header, [
+        ("// the CPU is about to read [addr", "// steps of joining the top screen's halves: true when the GPU does them\n"
+         "bool halves_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_dims, uint32_t flags);\n"
+         "bool halves_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line);\n"
+         "#ifdef __ANDROID__\n"
+         "constexpr uint32_t NATIVE_VERTICES = 4, SHARED_INDEX_DRAW = 6; // shading on a phone's CPU is slow\n"
+         "#else\n"
+         "constexpr uint32_t NATIVE_VERTICES = 256, SHARED_INDEX_DRAW = 512;\n"
+         "#endif\n"
+         "// the CPU is about to read [addr"),
+    ])
+    change(src / "video" / "transfer.cpp", [
+        ("    uint32_t in_w = in_dims & 0xFFFF, in_h = in_dims >> 16;\n",
+         "    if (gpu::halves_transfer(in, out, in_dims, out_dims, flags)) return;\n"
+         "    uint32_t in_w = in_dims & 0xFFFF, in_h = in_dims >> 16;\n"),
+        ("    size &= ~15u;\n", "    if (gpu::halves_copy(in, out, size, in_line, out_line)) return;\n    size &= ~15u;\n"),
+    ])
+    change(src / "video" / "pica.cpp", [
+        ("#include <mutex>\n", "#include <mutex>\n#ifdef __ANDROID__\n#include <sched.h>\n#include <format>\n#include <fstream>\n#endif\n"),
+        ("void run_command_list(uint32_t addr, uint32_t size) {\n",
+         "#ifdef __ANDROID__\n"
+         "// Android leaves this thread on a middling core at a middling clock, though frames wait for it.\n"
+         "void use_fastest_core() {\n"
+         "    static const bool off = std::getenv(\"LGM2_ANY_CORE\") != nullptr;\n"
+         "    thread_local bool done = false;\n"
+         "    if (done || off) return;\n"
+         "    done = true;\n"
+         "    long best = 0;\n"
+         "    cpu_set_t fastest;\n"
+         "    CPU_ZERO(&fastest);\n"
+         "    for (unsigned i = 0; i < std::thread::hardware_concurrency(); ++i) {\n"
+         "        long clock = 0;\n"
+         "        std::ifstream(std::format(\"/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq\", i)) >> clock;\n"
+         "        if (clock > best) best = clock, CPU_ZERO(&fastest);\n"
+         "        if (clock && clock == best) CPU_SET(i, &fastest);\n"
+         "    }\n"
+         "    const int result = best ? sched_setaffinity(0, sizeof fastest, &fastest) : -1;\n"
+         "    LOG(\"gpu: graphics thread on the fastest of %u cores: %s\", std::thread::hardware_concurrency(), result ? \"no\" : \"yes\");\n"
+         "}\n"
+         "#endif\n\n"
+         "void run_command_list(uint32_t addr, uint32_t size) {\n"
+         "#ifdef __ANDROID__\n"
+         "    use_fastest_core();\n"
+         "#endif\n"),
+        ("    if (n >= 512) {\n", "    if (n >= gpu::SHARED_INDEX_DRAW) {\n"),
+        ("static IndexList cache[64], scratch;", "static IndexList cache[256], scratch;"),
+        ("            std::vector<uint32_t> unique, remapped;\n        };\n",
+         "            std::vector<uint32_t> unique, remapped;\n"
+         "            uint64_t serial = 0; // changes with the contents\n"
+         "        };\n        static uint64_t serials = 0;\n"),
+        ("            list.unique.clear();\n            list.remapped.resize(n);\n",
+         "            list.serial = ++serials;\n            list.unique.clear();\n            list.remapped.resize(n);\n"),
+        # Most meshes never change and are drawn twice a frame: keep their attributes as floats.
+        ("                    workers().run(unique.size(), [&](size_t begin, size_t end) {\n"
+         "                        Vec4 attrs[16]{};\n"
+         "                        for (size_t i = begin; i < end; ++i) {\n"
+         "                            loader.read(unique[i], attrs);\n"
+         "                            std::memcpy(draw.attributes",
+         "                    struct Unpacked {\n"
+         "                        uint64_t serial = 0;\n"
+         "                        const uint8_t *data = nullptr;\n"
+         "                        uint32_t stride = 0, inputs = 0;\n"
+         "                        std::array<uint16_t, 16> formats{};\n"
+         "                        std::vector<uint8_t> source;\n"
+         "                        std::vector<uint32_t> floats;\n"
+         "                    };\n"
+         "                    static std::vector<Unpacked> kept(1024);\n"
+         "                    const auto interleaved = loader.raw_input(list.first, list.last, map.input_count);\n"
+         "                    const size_t words = unique.size() * map.input_count * 4;\n"
+         "                    Unpacked *keep = nullptr;\n"
+         "                    if (interleaved.data && interleaved.bytes <= 1u << 19) {\n"
+         "                        const auto where = reinterpret_cast<uintptr_t>(interleaved.data);\n"
+         "                        keep = &kept[((where >> 4) ^ (where >> 14) ^ list.serial * 0x9E3779B1u) & 1023];\n"
+         "                        if (keep->serial == list.serial && keep->data == interleaved.data &&\n"
+         "                            keep->stride == interleaved.stride && keep->inputs == map.input_count &&\n"
+         "                            std::equal(keep->formats.begin(), keep->formats.end(), interleaved.formats) &&\n"
+         "                            keep->source.size() == interleaved.bytes &&\n"
+         "                            !std::memcmp(keep->source.data(), interleaved.data, interleaved.bytes)) {\n"
+         "                            std::memcpy(draw.attributes, keep->floats.data(), words * 4);\n"
+         "                            time_vertices += std::chrono::duration_cast<std::chrono::nanoseconds>(\n"
+         "                                                 std::chrono::steady_clock::now() - t_shade).count();\n"
+         "                            vertex_count += n;\n"
+         "                            end_draw();\n"
+         "                            count_draw(true);\n"
+         "                            return;\n"
+         "                        }\n"
+         "                        keep->source.assign(interleaved.data, interleaved.data + interleaved.bytes);\n"
+         "                    }\n"
+         "                    const auto unpack = [&](size_t begin, size_t end) {\n"
+         "                        Vec4 attrs[16]{};\n"
+         "                        for (size_t i = begin; i < end; ++i) {\n"
+         "                            loader.read(unique[i], attrs);\n"
+         "                            std::memcpy(draw.attributes"),
+        ("                            std::memcpy(draw.attributes + i * map.input_count * 4, attrs, map.input_count * sizeof(Vec4));\n"
+         "                        }\n                    });\n",
+         "                            std::memcpy(draw.attributes + i * map.input_count * 4, attrs, map.input_count * sizeof(Vec4));\n"
+         "                        }\n                    };\n"
+         "                    // waking the other cores takes longer than a small mesh\n"
+         "                    if (unique.size() < 8192) unpack(0, unique.size());\n"
+         "                    else workers().run(unique.size(), unpack);\n"
+         "                    if (keep) {\n"
+         "                        keep->serial = list.serial, keep->data = interleaved.data;\n"
+         "                        keep->stride = interleaved.stride, keep->inputs = map.input_count;\n"
+         "                        std::copy_n(interleaved.formats, keep->formats.size(), keep->formats.begin());\n"
+         "                        keep->floats.assign(draw.attributes, draw.attributes + words);\n"
+         "                    }\n"),
+        # Packed vertex attributes hang the Adreno 740 as soon as a story scene starts (device lost).
+        ("            static const bool raw_vertices = !std::getenv(\"LGM2_UNPACK_VERTEX_INPUTS\")",
+         "#ifdef __ANDROID__\n"
+         "            static const bool allowed = std::getenv(\"LGM2_PACKED_VERTEX_INPUTS\") != nullptr;\n"
+         "#else\n"
+         "            static const bool allowed = true;\n"
+         "#endif\n"
+         "            static const bool raw_vertices = allowed && !std::getenv(\"LGM2_UNPACK_VERTEX_INPUTS\")"),
+        ("(address >> 12) ^ n) & 63]", "(address >> 12) ^ n) & 255]"),
+        ("        lanes = int(std::clamp(hw ? hw : 1u, 1u, 8u));\n",
+         "        lanes = int(std::clamp(hw ? hw : 1u, 1u, 8u));\n"
+         "#ifdef __ANDROID__\n"
+         "        lanes = std::min(lanes, 4); // the remaining cores are slow ones everybody would wait for\n"
+         "#endif\n"),
+        ("        pending.store(lanes - 1, std::memory_order_relaxed);\n",
+         "        next_item.store(0, std::memory_order_relaxed);\n"
+         "        pending.store(lanes - 1, std::memory_order_relaxed);\n"),
+        ("        slice(0, fn, count);\n", "        slice(fn, count);\n"),
+        ("            slice(lane, *job, job_count);\n", "            slice(*job, job_count);\n"),
+        ("std::thread([this, i] { loop(i); })", "std::thread([this] { loop(); })"),
+        ("    void loop(int lane) {\n", "    void loop() {\n"),
+        ("    size_t job_count = 0;\n", "    size_t job_count = 0;\n    std::atomic<size_t> next_item{0};\n"),
+        (span(src / "video" / "pica.cpp", "    void slice(int lane", "    void loop("),
+         "    // Cores differ in speed, so each takes another chunk when it is done with one.\n"
+         "    void slice(const std::function<void(size_t, size_t)> &fn, size_t count) {\n"
+         "        constexpr size_t chunk = 128;\n"
+         "        for (size_t begin; (begin = next_item.fetch_add(chunk, std::memory_order_relaxed)) < count;)\n"
+         "            fn(begin, std::min(count, begin + chunk));\n"
+         "    }\n"),
+    ])
+    change(src / "frontend" / "sdl.cpp", [
+        ("    static const int START_MS[3] = {25, 50, 100}; // low, normal, high latency\n",
+         "#ifdef __ANDROID__\n"
+         "    static const int START_MS[3] = {40, 80, 140}; // the device takes larger pieces at a time\n"
+         "#else\n"
+         "    static const int START_MS[3] = {25, 50, 100}; // low, normal, high latency\n"
+         "#endif\n"),
+        ("    if (audio_playing && queued == 0) { // ran dry: refill before resuming\n"
+         "        SDL_PauseAudioStreamDevice(audio_stream);\n        audio_playing = false;\n    }\n",
+         "    if (audio_playing && queued == 0) { // ran dry\n"
+         "        static const bool report = std::getenv(\"YW2_FPS\") != nullptr;\n"
+         "        if (report) LOG(\"audio: ran dry at %llu ms\", static_cast<unsigned long long>(SDL_GetTicks()));\n"
+         "#ifdef __ANDROID__\n"
+         "        // restarting the device is heard too: refill with silence instead\n"
+         "        const std::vector<uint8_t> silence(size_t(std::max(0, start_queued_bytes - frames * 4)) & ~size_t(3));\n"
+         "        SDL_PutAudioStreamData(audio_stream, silence.data(), int(silence.size()));\n"
+         "#else\n"
+         "        SDL_PauseAudioStreamDevice(audio_stream);\n        audio_playing = false;\n"
+         "#endif\n    }\n"),
+        # An upright phone: the top screen across the window, the touch screen below it, then room
+        # for the buttons. The canvas is in the top screen's pixels.
+        ("    int first = 0; // drawn first (the large screen in single mode)\n",
+         "    int first = 0; // drawn first (the large screen in single mode)\n"
+         "    float window_w = 0, window_h = 0, top_inset = 0, low_inset = 0; // window pixels; insets: camera, system bars\n"
+         "    bool upright() const { return TouchControls::enabled() && window_h > window_w && window_w > 0; }\n"),
+        ("        LayoutKind kind = s.single_screen && s.smart_layout",
+         "        if (upright()) {\n"
+         "            w = W[0], h = w * window_h / window_w;\n"
+         "            const float top = top_inset * w / window_w, buttons = low_inset * w / window_w + w * 0.75f;\n"
+         "            const float bw = std::clamp((h - top - H - buttons) * W[1] / H, W[1] * 0.75f, w);\n"
+         "            rect[0] = {0, top, w, H};\n"
+         "            rect[1] = {(w - bw) / 2, top + H, bw, bw * H / W[1]};\n"
+         "            shown[0] = shown[1] = true;\n"
+         "            first = 0;\n"
+         "            return;\n"
+         "        }\n"
+         "        LayoutKind kind = s.single_screen && s.smart_layout"),
+        ("struct Layout {\n    float top_width", "SDL_FRect touch_area(SDL_Window *window);\n\nstruct Layout {\n    float top_width"),
+        ("        float old_h = layout.h;\n        layout.update();\n",
+         "        float old_h = layout.h;\n        measure();\n        layout.update();\n"),
+        ("    auto relayout = [&] {\n",
+         "    auto measure = [&] {\n"
+         "        int width = 0, height = 0;\n"
+         "        SDL_GetWindowSizeInPixels(window, &width, &height);\n"
+         "        const SDL_FRect area = touch_area(window);\n"
+         "        layout.window_w = float(width), layout.window_h = float(height);\n"
+         "        layout.top_inset = area.y, layout.low_inset = float(height) - area.y - area.h;\n"
+         "    };\n"
+         "    auto relayout = [&] {\n"),
+        ("        if (old_h != layout.h && !(", "        if (old_h != layout.h && !layout.upright() && !("),
+        ("            case SDL_EVENT_WINDOW_FOCUS_LOST:\n",
+         "            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:\n"
+         "            case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:\n"
+         "                if (TouchControls::enabled()) relayout(); // the phone was turned\n"
+         "                break;\n"
+         "            case SDL_EVENT_WINDOW_FOCUS_LOST:\n"),
+    ])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -16,6 +16,17 @@ else
     python3 "$root/tools/prepare_linux.py" "$@"
 fi
 
+# The app turns the game's vertex programs into Vulkan shaders with the NDK's shaderc.
+ndk="$ANDROID_HOME/ndk/28.2.13676358"
+shaderc="$root/build/upstream/shaderc-android"
+if [[ ! -f "$shaderc/libshaderc.a" ]]; then
+    mkdir -p "$shaderc"
+    "$ndk/ndk-build" -j"$(nproc)" NDK_PROJECT_PATH="$shaderc" NDK_OUT="$shaderc/obj" NDK_LIBS_OUT="$shaderc/libs" \
+        APP_BUILD_SCRIPT="$ndk/sources/third_party/shaderc/Android.mk" APP_STL=c++_static APP_ABI=arm64-v8a \
+        APP_PLATFORM=android-28 libshaderc_combined
+    cp "$shaderc/obj/local/arm64-v8a/libshaderc_combined.a" "$shaderc/libshaderc.a"
+fi
+
 # SDL's Android template ships the Gradle wrapper.
 wrapper="$root/build/upstream/SDL3-3.4.0-linux/android-project/gradlew"
 chmod +x "$wrapper"

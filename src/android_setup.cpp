@@ -151,26 +151,39 @@ void write_default_settings(const fs::path &file) {
     for (const char *scene : {"other", "field", "scene", "menu", "battle", "dual"})
         out << "layout.lm2." << scene << "=minimap\n";
 }
+// For measurements over adb: KEY=VALUE lines in debug.env next to the log set the runtime's
+// diagnostic variables, such as YW2_FPS=1. LGM2_DATA_DIR=test keeps such a run away from the saves.
+void load_debug_environment(const fs::path &file) {
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);)
+        if (const size_t at = line.find('='); at != std::string::npos && at > 0 && line[0] != '#')
+            setenv(line.substr(0, at).c_str(), line.c_str() + at + 1, 1);
+}
 } // namespace
 
 std::string prepare_android() {
     const char *internal = SDL_GetAndroidInternalStoragePath();
     if (!internal) fatal("No internal storage: %s", SDL_GetError());
-    const fs::path saves = fs::path(internal) / "userdata";
     const char *external = SDL_GetAndroidExternalStoragePath();
     const fs::path shared = external ? external : internal;
+    load_debug_environment(shared / "debug.env");
+    const char *data = std::getenv("LGM2_DATA_DIR");
+    const fs::path saves = data ? shared / data : fs::path(internal) / "userdata";
     // Android discards stderr. Keep the last run's log where a file manager or adb can reach it.
     if (std::freopen((shared / "log.txt").c_str(), "w", stderr)) std::setvbuf(stderr, nullptr, _IOLBF, 0);
     std::error_code error;
     fs::create_directories(saves, error);
     if (error) fatal("Cannot create the save folder: %s", error.message().c_str());
     setenv("LGM2_DATA_DIR", saves.c_str(), 1);
+    fs::create_directories(saves / "shader-cache", error);
+    setenv("LGM2_PIPELINE_CACHE", (saves / "shader-cache/pipelines.bin").c_str(), 1);
     const fs::path font = fs::path(internal) / "shared-font.bcfnt";
     unpack_font(font);
     setenv("LGM2_SHARED_FONT", font.c_str(), 1);
     write_default_settings(saves / "settings.ini");
 
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    const char *orientations = std::getenv("LGM2_ORIENTATIONS");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, orientations ? orientations : "LandscapeLeft LandscapeRight Portrait");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     const fs::path cartridge = shared / "LM2-EUR.cxi";
     if (!fs::is_regular_file(cartridge)) {

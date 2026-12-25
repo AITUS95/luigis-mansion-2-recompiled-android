@@ -226,6 +226,16 @@ if(LGM2_DXC AND EXISTS "${LGM2_DXC}")
 else()
     message(STATUS "DXC missing. Building with the default Vulkan shaders.")
 endif()
+if(ANDROID AND LGM2_DXC) # vertex programs become Vulkan shaders on the phone, with the NDK's shaderc
+    set(LGM2_SHADERC "${CMAKE_CURRENT_SOURCE_DIR}/build/upstream/shaderc-android")
+    if(NOT EXISTS "${LGM2_SHADERC}/libshaderc.a")
+        message(FATAL_ERROR "Run scripts/build_android.sh, which builds shaderc first")
+    endif()
+    target_sources(LuigisMansion2 PRIVATE src/pica_shader_spirv.cpp)
+    target_include_directories(LuigisMansion2 PRIVATE "${CMAKE_ANDROID_NDK}/sources/third_party/shaderc/libshaderc/include")
+    target_compile_definitions(LuigisMansion2 PRIVATE LGM2_GPU_SPECIALIZED LGM2_SHADERC)
+    target_link_libraries(LuigisMansion2 PRIVATE "${LGM2_SHADERC}/libshaderc.a")
+endif()
 if(WIN32)
     add_custom_command(TARGET LuigisMansion2 POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:LuigisMansion2>"

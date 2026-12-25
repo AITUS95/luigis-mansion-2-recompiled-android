@@ -58,6 +58,90 @@ def unpack_tar(archive, directory, marker, strip_root=False):
     return target
 
 
+SDL_PIPELINE_CACHE = [
+    ("SDL_gpu_vulkan.c", "    VkDevice logicalDevice;\n",
+     "    VkDevice logicalDevice;\n    VkPipelineCache pipelineCache; // LM2: kept in the file LGM2_PIPELINE_CACHE names\n"
+     "    bool pipelineCacheReady;\n    SDL_Thread *pipelineCacheThread;\n    SDL_AtomicInt pipelinesCreated;\n"
+     "    SDL_AtomicInt pipelineCacheStop;\n"),
+    ("SDL_gpu_vulkan.c", "static SDL_GPUGraphicsPipeline *VULKAN_CreateGraphicsPipeline(\n", """// Writes the cache a few seconds after new pipelines appear; phones end apps without notice.
+static int SDLCALL VULKAN_SavePipelineCache(void *data)
+{
+    VulkanRenderer *renderer = (VulkanRenderer *)data;
+    const char *path = SDL_getenv_unsafe("LGM2_PIPELINE_CACHE");
+    int saved = 0;
+    char partial[1024];
+    SDL_snprintf(partial, sizeof(partial), "%s.partial", path);
+    while (!SDL_GetAtomicInt(&renderer->pipelineCacheStop)) {
+        int created;
+        size_t size = 0;
+        void *bytes;
+        for (int i = 0; i < 30 && !SDL_GetAtomicInt(&renderer->pipelineCacheStop); i += 1) {
+            SDL_Delay(100);
+        }
+        created = SDL_GetAtomicInt(&renderer->pipelinesCreated);
+        if (created == saved || renderer->vkGetPipelineCacheData(renderer->logicalDevice, renderer->pipelineCache, &size, NULL) != VK_SUCCESS) {
+            continue;
+        }
+        bytes = SDL_malloc(size);
+        // VK_INCOMPLETE (the cache grew in between) is simply tried again
+        if (bytes && renderer->vkGetPipelineCacheData(renderer->logicalDevice, renderer->pipelineCache, &size, bytes) == VK_SUCCESS &&
+            SDL_SaveFile(partial, bytes, size) && SDL_RenamePath(partial, path)) {
+            saved = created;
+        }
+        SDL_free(bytes);
+    }
+    return 0;
+}
+
+static SDL_GPUGraphicsPipeline *VULKAN_CreateGraphicsPipeline(
+"""),
+    ("SDL_gpu_vulkan.c", "    VulkanMemorySubAllocator *allocator;\n\n    VULKAN_Wait(device->driverData);\n",
+     "    VulkanMemorySubAllocator *allocator;\n\n    SDL_SetAtomicInt(&renderer->pipelineCacheStop, 1);\n"
+     "    SDL_WaitThread(renderer->pipelineCacheThread, NULL);\n    VULKAN_Wait(device->driverData);\n"
+     "    if (renderer->pipelineCache) {\n"
+     "        renderer->vkDestroyPipelineCache(renderer->logicalDevice, renderer->pipelineCache, NULL);\n    }\n"),
+    ("SDL_gpu_vulkan.c", """    // TODO: enable pipeline caching
+    vulkanResult = renderer->vkCreateGraphicsPipelines(
+        renderer->logicalDevice,
+        VK_NULL_HANDLE,
+""", """    if (!renderer->pipelineCacheReady) {
+        const char *cachePath = SDL_getenv_unsafe("LGM2_PIPELINE_CACHE");
+        size_t cacheSize = 0;
+        void *cacheData = cachePath ? SDL_LoadFile(cachePath, &cacheSize) : NULL;
+        VkPipelineCacheCreateInfo cacheInfo;
+        SDL_zero(cacheInfo);
+        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+        cacheInfo.initialDataSize = cacheData ? cacheSize : 0;
+        cacheInfo.pInitialData = cacheData;
+        if (renderer->vkCreatePipelineCache(renderer->logicalDevice, &cacheInfo, NULL, &renderer->pipelineCache) != VK_SUCCESS) {
+            renderer->pipelineCache = VK_NULL_HANDLE;
+        }
+        SDL_free(cacheData);
+        renderer->pipelineCacheReady = true;
+        if (cachePath && renderer->pipelineCache) {
+            renderer->pipelineCacheThread = SDL_CreateThread(VULKAN_SavePipelineCache, "PipelineCache", renderer);
+        }
+    }
+    SDL_AddAtomicInt(&renderer->pipelinesCreated, 1);
+    vulkanResult = renderer->vkCreateGraphicsPipelines(
+        renderer->logicalDevice,
+        renderer->pipelineCache,
+"""),
+]
+
+
+def patch_sdl(folder):
+    """Lets SDL's Vulkan renderer reuse compiled pipelines, also between runs."""
+    vulkan = folder / "src/gpu/vulkan"
+    if "LGM2_PIPELINE_CACHE" in (vulkan / "SDL_gpu_vulkan.c").read_text(encoding="utf-8"):
+        return
+    for name, old, new in SDL_PIPELINE_CACHE:
+        text = (vulkan / name).read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise ValueError(f"{name}: expected one match for {old[:60]!r}")
+        (vulkan / name).write_text(text.replace(old, new), encoding="utf-8")
+
+
 def dependencies():
     UPSTREAM.mkdir(parents=True, exist_ok=True)
     clockwork = github_zip("clockwork-pinned.zip", "watchmakerers/clockwork", CLOCKWORK,
@@ -74,6 +158,7 @@ def dependencies():
                 "https://github.com/libsdl-org/SDL/releases/download/release-3.4.0/SDL3-3.4.0.tar.gz",
                 "082cbf5f429e0d80820f68dc2b507a94d4cc1b4e70817b119bbb8ec6a69584b8")
     unpack_tar(sdl, "SDL3-3.4.0-linux", "CMakeLists.txt", strip_root=True)
+    patch_sdl(UPSTREAM / "SDL3-3.4.0-linux")
     dxc = fetch("linux_dxc_2025_07_14.x86_64.tar.gz",
                 "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/"
                 "linux_dxc_2025_07_14.x86_64.tar.gz",

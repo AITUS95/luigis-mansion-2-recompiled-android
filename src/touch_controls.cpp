@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <span>
 
 namespace frontend {
 namespace {
@@ -35,12 +36,42 @@ constexpr TouchButton BUTTONS[] = {
 };
 constexpr float STICK_X = 21, STICK_Y = 74, STICK_RADIUS = 14;
 
+// An upright phone has both screens above these: percent of the area's width, y up from its lower
+// edge. Both screens are always shown, so there is nothing to swap.
+constexpr TouchButton UPRIGHT[] = {
+    {BTN_A, "A", -9, -29, 6.5f},
+    {BTN_B, "B", -20, -18, 6.5f},
+    {BTN_X, "X", -20, -40, 6.5f},
+    {BTN_Y, "Y", -31, -29, 6.5f},
+    {BTN_L, "L", 10, -61, 7},
+    {BTN_R, "R", -10, -61, 7},
+    {BTN_UP, "^", 38, -69, 4.5f},
+    {BTN_DOWN, "v", 38, -53, 4.5f},
+    {BTN_LEFT, "<", 30, -61, 4.5f},
+    {BTN_RIGHT, ">", 46, -61, 4.5f},
+    {BTN_SELECT, "SEL", -7, -6, 4.5f, true},
+    {BTN_START, "STA", 7, -6, 4.5f, true},
+};
+constexpr float UPRIGHT_STICK_X = 21, UPRIGHT_STICK_Y = -29;
+
+bool upright(const SDL_FRect &area) { return area.h > area.w; }
+float unit_of(const SDL_FRect &area) { return (upright(area) ? area.w : area.h) / 100; }
+std::span<const TouchButton> buttons_for(const SDL_FRect &area) {
+    if (upright(area)) return UPRIGHT;
+    return BUTTONS;
+}
+SDL_FPoint stick_center(const SDL_FRect &area) {
+    const float unit = unit_of(area);
+    if (upright(area)) return {area.x + UPRIGHT_STICK_X * unit, area.y + area.h + UPRIGHT_STICK_Y * unit};
+    return {area.x + STICK_X * unit, area.y + STICK_Y * unit};
+}
+
 SDL_FPoint place(const TouchButton &b, const SDL_FRect &area) {
-    const float unit = area.h / 100;
+    const float unit = unit_of(area);
     const float x = b.centered ? area.x + area.w / 2 + b.x * unit
                     : b.x < 0  ? area.x + area.w + b.x * unit
                                : area.x + b.x * unit;
-    return {x, area.y + b.y * unit};
+    return {x, area.y + (b.y < 0 ? area.h : 0) + b.y * unit};
 }
 
 float distance(float ax, float ay, float bx, float by) { return std::hypot(ax - bx, ay - by); }
@@ -48,9 +79,9 @@ float distance(float ax, float ay, float bx, float by) { return std::hypot(ax - 
 uint32_t button_at(float x, float y, const SDL_FRect &area) {
     const TouchButton *best = nullptr;
     float nearest = 1.2f; // a little larger than drawn
-    for (const TouchButton &b : BUTTONS) {
+    for (const TouchButton &b : buttons_for(area)) {
         const SDL_FPoint p = place(b, area);
-        const float d = distance(x, y, p.x, p.y) / (b.radius * area.h / 100);
+        const float d = distance(x, y, p.x, p.y) / (b.radius * unit_of(area));
         if (d < nearest) nearest = d, best = &b;
     }
     return best ? best->bit : 0;
@@ -107,8 +138,8 @@ TouchControls::State TouchControls::update(const std::vector<Finger> &fingers, c
         return std::none_of(fingers.begin(), fingers.end(), [&](const Finger &f) { return f.id == t.id; });
     });
     state = {};
-    const float unit = area.h / 100;
-    const float cx = area.x + STICK_X * unit, cy = area.y + STICK_Y * unit, radius = STICK_RADIUS * unit;
+    const auto [cx, cy] = stick_center(area);
+    const float radius = STICK_RADIUS * unit_of(area);
     for (const Finger &f : fingers) {
         auto known = std::find_if(tracked.begin(), tracked.end(), [&](const Tracked &t) { return t.id == f.id; });
         if (known == tracked.end()) {
@@ -150,15 +181,15 @@ TouchControls::State TouchControls::update(const std::vector<Finger> &fingers, c
 }
 
 void TouchControls::draw(SDL_Renderer *renderer, const SDL_FRect &area) const {
-    const float unit = area.h / 100;
+    const float unit = unit_of(area);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    const float cx = area.x + STICK_X * unit, cy = area.y + STICK_Y * unit;
+    const auto [cx, cy] = stick_center(area);
     draw_disc(renderer, cx, cy, STICK_RADIUS * unit, {1, 1, 1, 0.14f});
     draw_disc(renderer, cx + state.stick_x * STICK_RADIUS * unit, cy - state.stick_y * STICK_RADIUS * unit,
               6 * unit, {1, 1, 1, 0.35f});
     float old_x = 1, old_y = 1;
     SDL_GetRenderScale(renderer, &old_x, &old_y);
-    for (const TouchButton &b : BUTTONS) {
+    for (const TouchButton &b : buttons_for(area)) {
         const SDL_FPoint p = place(b, area);
         const bool down = b.bit == SWAP ? state.swap_screens : (state.buttons & b.bit) != 0;
         draw_disc(renderer, p.x, p.y, b.radius * unit, {1, 1, 1, down ? 0.55f : 0.2f});

@@ -42,5 +42,21 @@ int main() {
     touch.update({}, area, bottom, false);
     s = touch.update({a, stick, map}, area, bottom, false);
     CHECK(s.buttons == 0 && s.stick_x == 0 && s.touching);
+
+    // The same phone held upright: both screens above, buttons and stick below them.
+    touch.update({}, area, bottom, true);
+    const SDL_FRect tall{0, 100, 1440, 2900}, map_below{144, 964, 1152, 864};
+    const float w = 14.4f, low = 3000;
+    s = touch.update({{1, 1440 - 9 * w, low - 29 * w}, {2, 21 * w, low - 43 * w}, {3, 720, 1300}}, tall, map_below, true);
+    CHECK(s.buttons == BTN_A && !s.swap_screens);
+    CHECK(std::abs(s.stick_x) < 0.01f && std::abs(s.stick_y - 1) < 0.01f);
+    CHECK(s.touching && s.touch_x == 720 && s.touch_y == 1300);
+    // No button covers either screen.
+    for (float y = 100; y < map_below.y + map_below.h; y += 8)
+        for (float x = 0; x < 1440; x += 8) {
+            touch.update({}, tall, map_below, true);
+            s = touch.update({{1, x, y}}, tall, map_below, true);
+            CHECK(s.buttons == 0 && s.stick_x == 0 && s.stick_y == 0);
+        }
     std::puts("Touch controls passed");
 }

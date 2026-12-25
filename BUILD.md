@@ -47,14 +47,23 @@ bash scripts/build_android.sh --cartridge "/path/to/LM2-EUR.3ds"
 "$ANDROID_HOME/platform-tools/adb" push dist/android/LM2-EUR.cxi /sdcard/Download/
 ```
 
-On its first start the app asks for `LM2-EUR.cxi` and copies it into its own folder. You can then delete the copy in Downloads. The on-screen controls disappear while a controller is connected. The `<>` button swaps the two screens. The log of the last run is `Android/data/local.lgm2.nativeport/files/log.txt`.
+On its first start the app asks for `LM2-EUR.cxi` and copies it into its own folder. You can then delete the copy in Downloads. The on-screen controls disappear while a controller is connected. The `<>` button swaps the two screens.
+
+Turn the phone upright to play with the top screen above, the touch screen below it, and the buttons under both. If the phone's rotation is locked, the app keeps the current orientation.
+
+The first time a scene appears the phone compiles its shaders, which can cause short pauses. They are kept for later starts. The game runs at an even 30 frames per second.
+
+For measurements, put `KEY=VALUE` lines in `debug.env` in the app's `files` folder. `YW2_FPS=1` writes the frame rate and how long frames stay up to the log, `LGM2_UNCAPPED=1` lifts the frame rate limit, and `LGM2_DATA_DIR=test` keeps the run away from your saves.
+
+The log of the last run is `Android/data/local.lgm2.nativeport/files/log.txt`.
 
 Uninstalling the app deletes its saves.
 
 ### Current limits
 
-- ARM64 has no specialized Vulkan vertex shaders yet, because DXC has no Android library. The CPU transforms the vertices with NEON.
-- The x64 vertex shader JIT is not available. The interpreter handles every program.
+- Vertex programs become Vulkan shaders with the NDK's shaderc, because DXC has no Android library. `scripts/build_android.sh` builds shaderc once.
+- Packed vertex attributes stay off, because they crash the Adreno 740's driver.
+- The x64 vertex shader JIT is not available. Until a program's Vulkan shader is ready, the interpreter handles it.
 
 ## Building for Windows x64
 

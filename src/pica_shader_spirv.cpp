@@ -4,8 +4,14 @@
 #include "log.h"
 #include "pica_shader_decode.h"
 #include "pica_shader_flow.h"
+#include "platform.h"
 
 #include <SDL3/SDL_gpu.h>
+#ifdef LGM2_SHADERC
+#include <shaderc/shaderc.h>
+#include <filesystem>
+#include <fstream>
+#else
 #ifndef _WIN32
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_loadso.h>
@@ -15,6 +21,7 @@
 #include <wrl/client.h>
 #endif
 #include <dxcapi.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -181,6 +188,60 @@ private:
     }
 };
 
+uint64_t hash_words(const void *data, size_t bytes, uint64_t h = 0xcbf29ce484222325ull) {
+    const auto *p = static_cast<const uint8_t *>(data);
+    for (size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+
+#ifdef LGM2_SHADERC
+bool compiler_available() { return true; }
+
+// Compiles with the NDK's shaderc and keeps the result for the next start.
+std::vector<uint8_t> compile(const ShaderSetup &shader, uint32_t entry, const VertexShaderLayout &layout) {
+    std::string source = SpirvSource(shader, layout).build(entry);
+    if (source.empty()) return {};
+    // glslang's HLSL has no select().
+    source.insert(0, "#define select(c, a, b) ((c) ? (a) : (b))\n");
+    namespace fs = std::filesystem;
+    const fs::path folder = platform::data_dir() / "shader-cache";
+    const fs::path file = folder / std::format("{:016x}.spv", hash_words(source.data(), source.size()));
+    std::error_code error;
+    if (std::getenv("LGM2_GPU_SHADER_LOG")) {
+        fs::create_directories(folder, error);
+        std::ofstream(fs::path(file).replace_extension(".hlsl")) << source;
+    }
+    if (const auto size = fs::file_size(file, error); !error && size > 20 && size % 4 == 0) {
+        std::vector<uint8_t> bytes(size);
+        if (std::ifstream(file, std::ios::binary).read(reinterpret_cast<char *>(bytes.data()), std::streamsize(size)))
+            return bytes;
+    }
+    shaderc_compiler_t compiler = shaderc_compiler_initialize();
+    shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_source_language(options, shaderc_source_language_hlsl);
+    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_0);
+    shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
+    shaderc_compilation_result_t result = shaderc_compile_into_spv(compiler, source.data(), source.size(),
+                                                                  shaderc_vertex_shader, "vertex", "main", options);
+    std::vector<uint8_t> bytes;
+    if (result && shaderc_result_get_compilation_status(result) == shaderc_compilation_status_success) {
+        const auto *start = reinterpret_cast<const uint8_t *>(shaderc_result_get_bytes(result));
+        bytes.assign(start, start + shaderc_result_get_length(result));
+        fs::create_directories(folder, error);
+        auto partial = file;
+        partial += ".partial";
+        if (std::ofstream(partial, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()),
+                                                          std::streamsize(bytes.size())))
+            fs::rename(partial, file, error);
+    } else {
+        LOG("gpu: vertex program %#x stays on the CPU: %.300s", entry, result ? shaderc_result_get_error_message(result) : "");
+    }
+    if (result) shaderc_result_release(result);
+    shaderc_compile_options_release(options);
+    shaderc_compiler_release(compiler);
+    return bytes;
+}
+#else
 DxcCreateInstanceProc compiler_entry() {
     static const auto create = []() -> DxcCreateInstanceProc {
 #ifdef _WIN32
@@ -196,6 +257,8 @@ DxcCreateInstanceProc compiler_entry() {
     }();
     return create;
 }
+
+bool compiler_available() { return compiler_entry() != nullptr; }
 
 std::vector<uint8_t> compile(const ShaderSetup &shader, uint32_t entry, const VertexShaderLayout &layout) {
 #ifdef _WIN32
@@ -233,8 +296,10 @@ std::vector<uint8_t> compile(const ShaderSetup &shader, uint32_t entry, const Ve
     return {start, start + object->GetBufferSize()};
 }
 
+#endif
+
 struct Key {
-    uint64_t revision;
+    uint64_t program;
     uint32_t entry;
     uint16_t flags;
     std::array<uint8_t, 16> integers;
@@ -255,7 +320,7 @@ std::future<std::vector<uint8_t>> pending;
 
 uint8_t find_spirv_vertex_shader(SDL_GPUDevice *device, const ShaderSetup &shader, uint32_t entry,
                                  uint64_t revision, const VertexShaderLayout &layout) {
-    if (!compiler_entry()) return 0;
+    if (!compiler_available()) return 0;
     if (pending.valid() && pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             const auto bytes = pending.get();
@@ -280,7 +345,13 @@ uint8_t find_spirv_vertex_shader(SDL_GPUDevice *device, const ShaderSetup &shade
                 v.shader ? "compiled for Vulkan" : "uses the CPU", v.key.layout.stride ? " (packed attributes)" : "");
         }
     }
-    Key key{revision, entry, shader.b, {}, layout};
+    // A game that switches back to an earlier program gets its shader again.
+    static uint64_t hashed_revision = ~0ull, program = 0;
+    if (revision != hashed_revision) {
+        hashed_revision = revision;
+        program = hash_words(shader.swizzle, sizeof(shader.swizzle), hash_words(shader.code, sizeof(shader.code)));
+    }
+    Key key{program, entry, shader.b, {}, layout};
     std::memcpy(key.integers.data(), shader.i, sizeof(shader.i));
     auto it = std::find_if(variants.begin(), variants.end(), [&](const Variant &v) { return v.key == key; });
     if (it != variants.end()) return it->shader ? uint8_t(2 + (it - variants.begin())) : 0;
