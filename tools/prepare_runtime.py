@@ -358,7 +358,7 @@ SDL_ScaleMode scale_mode() {"""),
     kernel = src / "kernel" / "kernel.cpp"
     change(kernel, [
         ('#include <random>\n', '#include <random>\n#ifdef __ANDROID__\n#include <cstring>\n#include <pthread.h>\n#endif\n'),
-        ("        t->host = std::thread(thread_main, t);", """#ifdef __ANDROID__
+        ("        t->host = std::thread(thread_main, t);\n        t->host.detach();", """#ifdef __ANDROID__
         // Recompiled code nests as deeply as the guest's calls, and Android threads get 1 MiB.
         pthread_attr_t attributes;
         pthread_attr_init(&attributes);
@@ -377,6 +377,7 @@ SDL_ScaleMode scale_mode() {"""),
         pthread_detach(host);
 #else
         t->host = std::thread(thread_main, t);
+        t->host.detach();
 #endif"""),
         ("    // WIFI_MACADDR:", """    // LM2 polls the PTM readiness byte before querying RUNNING_HW.
     // The earlier cases supply the game's retail hardware identity.
