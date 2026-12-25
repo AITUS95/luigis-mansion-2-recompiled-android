@@ -37,6 +37,22 @@ jobs:
             "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.6" > /dev/null
       - name: Build without game code
         run: bash scripts/build_android.sh --ci
+      - name: Check the APK
+        run: |
+          apk=dist/android/LuigisMansion2.apk
+          unzip -l "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          if unzip -l "$apk" | grep -iE '\.(cxi|3ds|cci|cia|bcfnt)$'; then
+            echo "The runtime APK must not contain game or font data" >&2
+            exit 1
+          fi
+          unzip -q "$apk" 'lib/*' -d "$RUNNER_TEMP/apk"
+          cd "$RUNNER_TEMP/apk/lib/arm64-v8a"
+          readelf -d libmain.so | grep NEEDED
+          readelf -Ws --dyn-syms libmain.so > main.txt
+          readelf -Ws --dyn-syms libSDL3.so > sdl.txt
+          grep -w SDL_main main.txt
+          grep -w JNI_OnLoad sdl.txt
       # Opens and stops at the cartridge import: it has no game code in it.
       - uses: actions/upload-artifact@v4
         with:
