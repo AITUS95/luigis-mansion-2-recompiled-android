@@ -24,7 +24,11 @@
 ## ARM64 and Android
 
 - The runtime builds for ARM64 Linux without cartridge-derived code. Under QEMU it passes 11,781 vertex interpreter comparisons with the reference, the SHA-256 vectors, and the touch control tests.
-- Gameplay, rendering, audio, and frame rate on a phone are untested.
+- On a Galaxy S23 Ultra (Adreno 740), the game ran from the title screen through the bunker dialogue to the garden of A-1. Circle Pad input moved Luigi and aimed his flashlight, and touches on the bottom screen worked both upright and in landscape.
+- With the 30 FPS limit, settled scenes showed all or nearly all frames for exactly two display refreshes. Samples during scene changes fell to about 18–27 FPS. Without the limit, the bunker mostly ran at about 32–40 FPS. The file selection screen ran at about 8 FPS before the graphics changes.
+- The audio output did not run dry in these runs. This was counted in the log, not judged by ear.
+- With empty shader caches, single graphics lists took up to about 0.5 seconds while pipelines were compiled. Later starts reuse them.
+- Turning the phone during play, gamepads, later missions, long sessions, and other phones are untested.
 
 ## Remaining validation
 

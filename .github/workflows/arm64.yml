@@ -1,8 +1,7 @@
 name: ARM64 and Android
 
 on:
-  push:
-    branches: [android-arm64]
+  workflow_call: # from build.yml
   workflow_dispatch:
 
 permissions:

@@ -47,23 +47,9 @@ bash scripts/build_android.sh --cartridge "/path/to/LM2-EUR.3ds"
 "$ANDROID_HOME/platform-tools/adb" push dist/android/LM2-EUR.cxi /sdcard/Download/
 ```
 
-On its first start the app asks for `LM2-EUR.cxi` and copies it into its own folder. You can then delete the copy in Downloads. The on-screen controls disappear while a controller is connected. The `<>` button swaps the two screens.
+On its first start the app asks for `LM2-EUR.cxi` and copies it into its own folder. The [Android guide](docs/ANDROID.md) covers the controls, saves, updates, troubleshooting, and measurements.
 
-Turn the phone upright to play with the top screen above, the touch screen below it, and the buttons under both. If the phone's rotation is locked, the app keeps the current orientation.
-
-The first time a scene appears the phone compiles its shaders, which can cause short pauses. They are kept for later starts. The game runs at an even 30 frames per second.
-
-For measurements, put `KEY=VALUE` lines in `debug.env` in the app's `files` folder. `YW2_FPS=1` writes the frame rate and how long frames stay up to the log, `LGM2_UNCAPPED=1` lifts the frame rate limit, and `LGM2_DATA_DIR=test` keeps the run away from your saves.
-
-The log of the last run is `Android/data/local.lgm2.nativeport/files/log.txt`.
-
-Uninstalling the app deletes its saves.
-
-### Current limits
-
-- Vertex programs become Vulkan shaders with the NDK's shaderc, because DXC has no Android library. `scripts/build_android.sh` builds shaderc once.
-- Packed vertex attributes stay off, because they crash the Adreno 740's driver.
-- The x64 vertex shader JIT is not available. Until a program's Vulkan shader is ready, the interpreter handles it.
+The APK is signed with your PC's Android debug key. Uninstalling the app deletes its saves, so build updates on the same PC and install them with `adb install -r`.
 
 ## Building for Windows x64
 
@@ -145,8 +131,10 @@ Vulkan reads supported interleaved vertex buffers directly. Set `LGM2_UNPACK_VER
 
 ## Automated builds and releases
 
-GitHub Actions compiles and tests the native runtime for every enabled platform on each push to `main`. The CI build uses a synthetic entry table. A playable build and its cartridge-based tests run locally with your own image.
+GitHub Actions compiles and tests the native runtime for every enabled platform on each push to `main` or `android-arm64`: Windows x64, Linux x64, Linux ARM64, and Android. The CI build uses a synthetic entry table. A playable build and its cartridge-based tests run locally with your own image.
 
-To release, raise the number in `VERSION` and push the change to `main`. After all platform jobs pass on the new commit, GitHub publishes Windows x64 and Linux x64 source build kits under the new tag. Ordinary commits leave the existing version and release unchanged.
+To release, raise the number in `VERSION` and push the change to `main`. After all platform jobs pass on the new commit, GitHub publishes Windows x64, Linux x64, and Android source build kits under the new tag. Ordinary commits leave the existing version and release unchanged, and `android-arm64` never publishes one. Add the changes to `CHANGELOG.md` first.
+
+The APK that CI builds contains no game code and can't run the game. Never attach an APK built from a cartridge to a release.
 
 To prepare playable release archives, run the regular local Release build on each platform. On Windows, also run `scripts/package.ps1`. Run `python tools/package_playable.py --rar "/path/to/rar"` on each system with the RAR command installed. The packager writes `Luigis-Mansion-2-Windows-x64-v<version>.rar` or `Luigis-Mansion-2-Linux-x64-v<version>.rar` under `dist/releases`. Extract each archive into a fresh folder, check its game launcher, and attach the two archives to the corresponding release.

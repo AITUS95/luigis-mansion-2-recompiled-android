@@ -2,7 +2,7 @@ name: Build and release
 
 on:
   push:
-    branches: [main]
+    branches: [main, android-arm64] # only main publishes releases
 
 permissions:
   contents: read
@@ -31,10 +31,14 @@ jobs:
       - name: Build and run tests
         run: ${{ matrix.command }}
 
+  arm64:
+    name: ARM64 and Android
+    uses: ./.github/workflows/arm64.yml
+
   version:
     name: All platform builds
     runs-on: ubuntu-24.04
-    needs: build
+    needs: [build, arm64]
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
@@ -78,10 +82,13 @@ jobs:
 
           windows="Luigis-Mansion-2-$tag-windows-x64-build-kit"
           linux="Luigis-Mansion-2-$tag-linux-x64-build-kit"
+          android="Luigis-Mansion-2-$tag-android-build-kit"
           windows_archive="$RUNNER_TEMP/$windows.zip"
           linux_archive="$RUNNER_TEMP/$linux.tar.gz"
+          android_archive="$RUNNER_TEMP/$android.tar.gz"
           git archive --format=zip --prefix="$windows/" --output="$windows_archive" "$GITHUB_SHA"
           git archive --format=tar.gz --prefix="$linux/" --output="$linux_archive" "$GITHUB_SHA"
+          git archive --format=tar.gz --prefix="$android/" --output="$android_archive" "$GITHUB_SHA"
 
           if [[ -z "$release_state" ]]; then
             guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/BUILD.md"
@@ -89,15 +96,18 @@ jobs:
             cat > "$notes" <<EOF
           Download the build kit for your system, extract it, and follow the build guide with your own European 3DS cartridge image (CTR-P-AGGP).
 
+          - **Android ARM64 (.tar.gz)** builds \`dist/android/LuigisMansion2.apk\` on an x86-64 Linux PC. [Android build guide]($guide#building-for-android-experimental)
           - **Windows x64 (.zip)** builds \`dist/LuigisMansion2.exe\`. [Windows build guide]($guide#building-for-windows-x64)
           - **Linux x64 (.tar.gz)** builds \`dist/linux-x64/LuigisMansion2\`. [Linux build guide]($guide#building-for-linux-x64)
 
-          Both archives include the port's source code and build tools. The game executable is built locally from your cartridge image.
+          Each archive includes the port's source code and build tools. The game is built locally from your cartridge image, so there is no ready-made APK or executable here.
+
+          [What changed]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/CHANGELOG.md)
           EOF
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Luigi's Mansion 2 Recompiled $VERSION (Windows and Linux)" --draft --notes-file "$notes"
+              --title "Luigi's Mansion 2 Recompiled $VERSION (Android, Windows, and Linux)" --draft --notes-file "$notes"
           fi
 
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$windows_archive#Windows x64 build kit" "$linux_archive#Linux x64 build kit"
+            "$android_archive#Android build kit" "$windows_archive#Windows x64 build kit" "$linux_archive#Linux x64 build kit"
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
