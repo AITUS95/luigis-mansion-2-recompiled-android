@@ -48,7 +48,7 @@ android {
     }
     sourceSets.main {
         java.srcDir new File(sdl, 'java')
-        res.srcDir new File(sdl, 'res')
+        res.srcDir new File(sdl, 'res') // besides src/main/res, which has the icon and the name
         assets.srcDir fontAssets
     }
     externalNativeBuild {

@@ -148,11 +148,10 @@ SDL_FRect touch_area(SDL_Window *window) {
 #ifdef __ANDROID__
 // SDL stops the window's thread while the app is in the background. The guest runs on its own
 // threads, so it waits here at its next frame instead of playing on unseen.
-std::atomic<bool> in_background{false};
 
 bool SDLCALL watch_background(void *, SDL_Event *event) {
     if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) in_background = true;
-    if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) in_background = false, in_background.notify_all();
+    if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) audio_stuck_since = 0, in_background = false, in_background.notify_all();
     return true;
 }
 void wait_for_foreground() { in_background.wait(true); }
@@ -251,7 +250,12 @@ SDL_ScaleMode scale_mode() {"""),
          "            SDL_SetRenderLogicalPresentation(renderer, int(layout.w), int(layout.h), SDL_LOGICAL_PRESENTATION_LETTERBOX);\n"
          "        }\n"
          "        if (!message.empty() && SDL_GetTicks() < message_until)"),
-        ("        // YW2_WINDOW_SCREENSHOT=", "        controls_menu.draw(renderer, s);\n        // YW2_WINDOW_SCREENSHOT="),
+        ("        // YW2_WINDOW_SCREENSHOT=", "        // A phone with a gamepad shows only the game. Touching it brings the button back for a moment.\n"
+         "        static uint64_t last_finger = 0;\n"
+         "        if (TouchControls::enabled() && !TouchControls::fingers(window).empty()) last_finger = SDL_GetTicks();\n"
+         "        controls_menu.show_button = !TouchControls::enabled() || pads.empty() ||\n"
+         "                                    (last_finger && SDL_GetTicks() - last_finger < 3000);\n"
+         "        controls_menu.draw(renderer, s);\n        // YW2_WINDOW_SCREENSHOT="),
     ])
     header = frontend / "frontend.h"
     change(header, [
@@ -1482,6 +1486,70 @@ def phone_gpu(src):
          "#else\n"
          "    static const int START_MS[3] = {25, 50, 100}; // low, normal, high latency\n"
          "#endif\n"),
+        # Waking the audio hardware can take longer than Android allows, and then the output doesn't
+        # open. It can also stop for good later, when another device takes over.
+        ("SDL_AudioStream *audio_stream = nullptr;\n",
+         "SDL_AudioStream *audio_stream = nullptr;\nfloat audio_gain = 1;\n"),
+        ("    audio_stream = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);\n"
+         "    if (!audio_stream) {\n        LOG(\"no audio output (%s)\", SDL_GetError());\n        return;\n    }\n}\n",
+         "    // LGM2_AUDIO_FAILURES=<n>: the first n tries fail (testing)\n"
+         "    static int fail = std::getenv(\"LGM2_AUDIO_FAILURES\") ? std::atoi(std::getenv(\"LGM2_AUDIO_FAILURES\")) : 0;\n"
+         "    SDL_AudioStream *stream = fail-- > 0 ? nullptr : SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);\n"
+         "    if (!stream) LOG(\"no audio output (%s)\", SDL_GetError());\n"
+         "    else SDL_SetAudioStreamGain(stream, audio_gain);\n"
+         "    std::lock_guard lk(audio_lock);\n"
+         "    audio_stream = stream;\n"
+         "    audio_playing = false;\n"
+         "}\n\n"
+         "void set_audio_gain(float gain) {\n"
+         "    std::lock_guard lk(audio_lock);\n"
+         "    audio_gain = gain;\n"
+         "    if (audio_stream) SDL_SetAudioStreamGain(audio_stream, gain);\n"
+         "}\n\n"
+         "#ifdef __ANDROID__\n"
+         "std::atomic<bool> in_background{false};\n"
+         "std::atomic<uint64_t> audio_stuck_since{0}; // the queue is full since then: nothing plays it\n\n"
+         "// Opening can block for a second, so it happens away from the game's threads.\n"
+         "void watch_audio() {\n"
+         "    for (int failures = 0;;) {\n"
+         "        SDL_Delay(250);\n"
+         "        in_background.wait(true);\n"
+         "        const uint64_t stuck = audio_stuck_since;\n"
+         "        SDL_AudioStream *old;\n"
+         "        {\n"
+         "            std::lock_guard lk(audio_lock);\n"
+         "            if (audio_stream && (!stuck || SDL_GetTicks() - stuck < 1500)) {\n"
+         "                failures = 0;\n"
+         "                continue;\n"
+         "            }\n"
+         "            old = std::exchange(audio_stream, nullptr);\n"
+         "            audio_stuck_since = 0;\n"
+         "        }\n"
+         "        if (old) SDL_DestroyAudioStream(old);\n"
+         "        // the fast path is the one that fails: after two more tries take the ordinary one\n"
+         "        if (++failures > 2) SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, \"0\");\n"
+         "        if (failures > 4) SDL_Delay(2000);\n"
+         "        open_audio();\n"
+         "        LOG(\"audio: opened again after %s: %s\", old ? \"it stopped\" : \"a failure\", audio_stream ? \"yes\" : \"no\");\n"
+         "    }\n"
+         "}\n"
+         "#endif\n"),
+        ("    if (!audio_stream) return;\n    std::lock_guard lk(audio_lock);\n    int queued = SDL_GetAudioStreamQueued(audio_stream);\n"
+         "    if (queued > max_queued_bytes) return;\n",
+         "    std::lock_guard lk(audio_lock);\n    if (!audio_stream) return;\n    int queued = SDL_GetAudioStreamQueued(audio_stream);\n"
+         "#ifdef __ANDROID__\n"
+         "    if (queued <= max_queued_bytes) audio_stuck_since = 0;\n"
+         "    else if (!audio_stuck_since) audio_stuck_since = SDL_GetTicks();\n"
+         "#endif\n"
+         "    if (queued > max_queued_bytes) return;\n"),
+        ("    open_audio();\n    if (audio_stream) SDL_SetAudioStreamGain(audio_stream, float(s.volume) / 100.0f);\n",
+         "    audio_gain = float(s.volume) / 100.0f;\n    open_audio();\n"
+         "#ifdef __ANDROID__\n    std::thread(watch_audio).detach();\n#endif\n"),
+        ("                if (s.mute_in_background && audio_stream) SDL_SetAudioStreamGain(audio_stream, 0);\n",
+         "                if (s.mute_in_background) set_audio_gain(0);\n"),
+        ("                if (audio_stream) SDL_SetAudioStreamGain(audio_stream, float(s.volume) / 100.0f);\n",
+         "                set_audio_gain(float(s.volume) / 100.0f);\n"),
+        ("#include <mutex>\n", "#include <mutex>\n#include <thread>\n#include <utility>\n"),
         ("    if (audio_playing && queued == 0) { // ran dry: refill before resuming\n"
          "        SDL_PauseAudioStreamDevice(audio_stream);\n        audio_playing = false;\n    }\n",
          "    if (audio_playing && queued == 0) { // ran dry\n"
@@ -1499,7 +1567,10 @@ def phone_gpu(src):
         ("    int first = 0; // drawn first (the large screen in single mode)\n",
          "    int first = 0; // drawn first (the large screen in single mode)\n"
          "    float window_w = 0, window_h = 0, top_inset = 0, low_inset = 0; // window pixels; insets: camera, system bars\n"
-         "    bool upright() const { return TouchControls::enabled() && window_h > window_w && window_w > 0; }\n"),
+         "    float left_inset = 0, right_inset = 0;\n"
+         "    bool touch_buttons = true; // drawn, so the screens leave room for them\n"
+         "    bool upright() const { return TouchControls::enabled() && window_h > window_w && window_w > 0; }\n"
+         "    bool sideways() const { return TouchControls::enabled() && window_w >= window_h && window_h > 0; }\n"),
         ("        LayoutKind kind = s.single_screen && s.smart_layout",
          "        if (upright()) {\n"
          "            w = W[0], h = w * window_h / window_w;\n"
@@ -1507,6 +1578,27 @@ def phone_gpu(src):
          "            const float bw = std::clamp((h - top - H - buttons) * W[1] / H, W[1] * 0.75f, w);\n"
          "            rect[0] = {0, top, w, H};\n"
          "            rect[1] = {(w - bw) / 2, top + H, bw, bw * H / W[1]};\n"
+         "            shown[0] = shown[1] = true;\n"
+         "            first = 0;\n"
+         "            return;\n"
+         "        }\n"
+         "        // A phone on its side: the top screen on the left and the touch screen on the right, or\n"
+         "        // the other way round. L and R are beside them and the other buttons below.\n"
+         "        if (sideways()) {\n"
+         "            // Only the buttons need the insets: with a gamepad the screens go from edge to edge.\n"
+         "            const float left = touch_buttons ? left_inset : 0, above = touch_buttons ? top_inset : 0;\n"
+         "            const float wide = touch_buttons ? window_w - left_inset - right_inset : window_w;\n"
+         "            const float high = touch_buttons ? window_h - top_inset - low_inset : window_h, unit = high / 100;\n"
+         "            const float side = touch_buttons ? TouchControls::SIDE * unit : 0;\n"
+         "            const float strip = touch_buttons ? TouchControls::STRIP * unit : 0;\n"
+         "            // the canvas is in the screens' own pixels\n"
+         "            const float k = std::min((wide - 2 * side) / (W[0] + W[1]), (high - strip) / H);\n"
+         "            w = window_w / k, h = window_h / k;\n"
+         "            const float x = (left + (wide - (W[0] + W[1]) * k) / 2) / k;\n"
+         "            const float y = (above + (touch_buttons ? 0 : (high - H * k) / 2)) / k;\n"
+         "            const int left_one = s.swap_screens ? 1 : 0;\n"
+         "            rect[left_one] = {x, y, W[left_one], H};\n"
+         "            rect[1 - left_one] = {x + W[left_one], y, W[1 - left_one], H};\n"
          "            shown[0] = shown[1] = true;\n"
          "            first = 0;\n"
          "            return;\n"
@@ -1522,9 +1614,19 @@ def phone_gpu(src):
          "        const SDL_FRect area = touch_area(window);\n"
          "        layout.window_w = float(width), layout.window_h = float(height);\n"
          "        layout.top_inset = area.y, layout.low_inset = float(height) - area.y - area.h;\n"
+         "        layout.left_inset = area.x, layout.right_inset = float(width) - area.x - area.w;\n"
          "    };\n"
          "    auto relayout = [&] {\n"),
-        ("        if (old_h != layout.h && !(", "        if (old_h != layout.h && !layout.upright() && !("),
+        ("        if (old_h != layout.h && !(", "        if (old_h != layout.h && !TouchControls::enabled() && !("),
+        ("pads.push_back(g);\n                break;\n",
+         "pads.push_back(g);\n"
+         "                layout.touch_buttons = pads.empty();\n"
+         "                if (TouchControls::enabled()) relayout();\n"
+         "                break;\n"),
+        ("                    SDL_CloseGamepad(g);\n                    return true;\n                });\n",
+         "                    SDL_CloseGamepad(g);\n                    return true;\n                });\n"
+         "                layout.touch_buttons = pads.empty();\n"
+         "                if (TouchControls::enabled()) relayout();\n"),
         ("            case SDL_EVENT_WINDOW_FOCUS_LOST:\n",
          "            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:\n"
          "            case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:\n"

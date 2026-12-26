@@ -2,6 +2,19 @@
 
 Changes made in this fork. For versions up to 1.0.6, see the [original project's releases](https://github.com/Okxmir/luigis-mansion-2-recompiled/releases).
 
+## 1.2.0
+
+### Changed on Android
+
+- In landscape the top screen is on the left and the touch screen on the right, with no button over either. `<>` swaps the sides.
+- With a gamepad connected in landscape, the two screens go from edge to edge and nothing else is shown.
+- The app is called Luigi's Mansion 2 and has its own icon.
+
+### Fixed on Android
+
+- The game sometimes started without sound, because Android failed to open the audio output. The app now tries again, also when the output stops later.
+- The mission selection ran at about 14 frames per second. It now keeps 30 like the other scenes.
+
 ## 1.1.0
 
 ### Added

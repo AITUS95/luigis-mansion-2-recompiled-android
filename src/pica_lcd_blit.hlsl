@@ -9,8 +9,9 @@ cbuffer Blit : register(b0, space3) {
 };
 
 float4 main(float4 position : SV_Position) : SV_Target0 {
-    if (Mode.x >= 2) { // one 240-pixel half of the top screen's 480x400 image, in a 256x416 target
-        float row = (Size.y - position.y) * 480.0 / Size.y - (Mode.x == 3 ? 240.0 : 0.0);
+    if (Mode.x >= 2) { // the top screen from a 256x416 target: 2 and 3 one half of 480 rows, 4 all 240
+        float rows = Mode.x == 4 ? 240.0 : 480.0;
+        float row = (Size.y - position.y) * rows / Size.y - (Mode.x == 3 ? 240.0 : 0.0);
         float column = 16.0 + position.x * 400.0 / Size.x;
         return float4(Source.SampleLevel(Filter, float2(row / 256.0, column / 416.0), 0).rgb, 1);
     }

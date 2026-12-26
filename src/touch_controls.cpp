@@ -16,25 +16,26 @@ constexpr uint32_t SWAP = 1u << 31; // not a HID button
 struct TouchButton {
     uint32_t bit;
     const char *label;
-    float x, y, radius; // percent of the area's height; negative x counts from the right edge
+    float x, y, radius; // percent; negative x counts from the right edge, negative y from the lower one
     bool centered = false; // x is relative to the middle
 };
-constexpr TouchButton BUTTONS[] = {
-    {BTN_A, "A", -8, 72, 6.5f},
-    {BTN_B, "B", -19, 84, 6.5f},
-    {BTN_X, "X", -19, 60, 6.5f},
-    {BTN_Y, "Y", -30, 72, 6.5f},
-    {BTN_L, "L", 10, 44, 7},
-    {BTN_R, "R", -8, 47, 7},
-    {BTN_UP, "^", 12, 8, 4.5f},
-    {BTN_DOWN, "v", 12, 26, 4.5f},
-    {BTN_LEFT, "<", 5, 17, 4.5f},
-    {BTN_RIGHT, ">", 19, 17, 4.5f},
-    {BTN_SELECT, "SEL", -9, 95, 4.5f, true},
-    {BTN_START, "STA", 9, 95, 4.5f, true},
-    {SWAP, "<>", 0, 95, 4.5f, true},
+// On its side: percent of the area's height. Both screens are between L and R and above the rest.
+constexpr TouchButton SIDEWAYS[] = {
+    {BTN_A, "A", -8, -18.5f, 6},
+    {BTN_B, "B", -18.5f, -8, 6},
+    {BTN_X, "X", -18.5f, -29, 6},
+    {BTN_Y, "Y", -29, -18.5f, 6},
+    {BTN_L, "L", 6.5f, 14, 5.3f},
+    {BTN_R, "R", -6.5f, 14, 5.3f},
+    {BTN_UP, "^", 47, -27.5f, 4.5f},
+    {BTN_DOWN, "v", 47, -9.5f, 4.5f},
+    {BTN_LEFT, "<", 38, -18.5f, 4.5f},
+    {BTN_RIGHT, ">", 56, -18.5f, 4.5f},
+    {BTN_SELECT, "SEL", -12, -8, 4.5f, true},
+    {BTN_START, "STA", 12, -8, 4.5f, true},
+    {SWAP, "<>", 0, -8, 4.5f, true},
 };
-constexpr float STICK_X = 21, STICK_Y = 74, STICK_RADIUS = 14;
+constexpr float STICK_X = 18, STICK_Y = -18.5f, STICK_RADIUS = 14;
 
 // An upright phone has both screens above these: percent of the area's width, y up from its lower
 // edge. Both screens are always shown, so there is nothing to swap.
@@ -58,12 +59,12 @@ bool upright(const SDL_FRect &area) { return area.h > area.w; }
 float unit_of(const SDL_FRect &area) { return (upright(area) ? area.w : area.h) / 100; }
 std::span<const TouchButton> buttons_for(const SDL_FRect &area) {
     if (upright(area)) return UPRIGHT;
-    return BUTTONS;
+    return SIDEWAYS;
 }
 SDL_FPoint stick_center(const SDL_FRect &area) {
     const float unit = unit_of(area);
     if (upright(area)) return {area.x + UPRIGHT_STICK_X * unit, area.y + area.h + UPRIGHT_STICK_Y * unit};
-    return {area.x + STICK_X * unit, area.y + STICK_Y * unit};
+    return {area.x + STICK_X * unit, area.y + area.h + STICK_Y * unit};
 }
 
 SDL_FPoint place(const TouchButton &b, const SDL_FRect &area) {

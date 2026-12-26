@@ -23,6 +23,10 @@ public:
         float touch_x = 0, touch_y = 0; // window pixels
     };
 
+    // On its side the phone shows L and R beside the screens and the rest in a strip below them:
+    // both in percent of the usable height.
+    static constexpr float SIDE = 13, STRIP = 37;
+
     static bool enabled();
     // The fingers currently on the window.
     static std::vector<Finger> fingers(SDL_Window *window);

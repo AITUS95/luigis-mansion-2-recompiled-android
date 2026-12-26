@@ -246,11 +246,15 @@ void ControlsMenu::draw(SDL_Renderer *renderer, Settings &settings) {
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     toggle_button = {};
     std::fill(std::begin(mouse_exceptions), std::end(mouse_exceptions), SDL_FRect{});
-    if (!open) {
+    if (!open && show_button) {
         ImGui::SetNextWindowPos({size.x - 8, 8}, ImGuiCond_Always, {1, 0});
         ImGui::Begin("##controls_button", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNavFocus);
+#ifdef __ANDROID__
+        const std::string button = text.title;
+#else
         const std::string button = std::string(text.title) + "  (F4)";
+#endif
         if (ImGui::Button(button.c_str())) show(settings);
         toggle_button = last_item_bounds();
         ImGui::End();

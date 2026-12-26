@@ -12,7 +12,7 @@ This is a fork of [Okxmir/luigis-mansion-2-recompiled](https://github.com/Okxmir
 
 ## What the Android version offers
 
-- Upright play with the top screen above, the touch screen below it, and the buttons underneath, or landscape play with one large screen and the other as a small map
+- Upright play with the top screen above, the touch screen below it, and the buttons underneath, or landscape play with the top screen on the left and the touch screen on the right
 - On-screen buttons, a Circle Pad, and direct touch on the game’s bottom screen
 - Vulkan rendering at an even 30 frames per second in the scenes tested on a Galaxy S23 Ultra
 - Gamepads recognized by SDL
@@ -38,7 +38,7 @@ You need:
    "$ANDROID_HOME/platform-tools/adb" push dist/android/LM2-EUR.cxi /sdcard/Download/
    ```
 
-4. Open **LM2 Recompiled** and choose `LM2-EUR.cxi` when it asks.
+4. Open **Luigi's Mansion 2** and choose `LM2-EUR.cxi` when it asks.
 
 The [Android guide](docs/ANDROID.md) covers the controls, saves, updates, and troubleshooting.
 

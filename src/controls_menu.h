@@ -18,6 +18,7 @@ public:
     bool blocks_gameplay() const { return open; }
     bool captures_mouse(float x, float y) const;
     void draw(SDL_Renderer *renderer, Settings &settings);
+    bool show_button = true; // the one that opens the menu
 
 private:
     enum Device { Keyboard, Mouse, Gamepad };

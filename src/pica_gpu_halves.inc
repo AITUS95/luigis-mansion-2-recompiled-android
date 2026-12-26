@@ -4,6 +4,9 @@
 // after each, runs the transfers below to average pairs of rows and put both results next to each
 // other in the LCD framebuffer. The GPU keeps all 480 rows: the window shows the extra detail.
 // Guest memory gets the picture only when something reads it (write_back_halves).
+//
+// Some screens, such as the mission selection, are drawn for stereo 3D instead: once for each eye with
+// 240 rows, and each picture goes straight to its own framebuffer (whole_view).
 
 struct HalvesStep {
     bool copy;
@@ -38,6 +41,7 @@ struct Halves {
 std::map<uint32_t, SDL_GPUTexture *> unwritten; // framebuffers (physical) whose guest memory is old
 std::deque<SDL_GPUFence *> queued_frames;
 std::atomic<uint32_t> refreshes{0};
+uint32_t views = 0; // of whole_view since the bottom screen was last done
 bool frame_drawn = false; // the next command list belongs to a new frame
 
 Surface *halves_source() {
@@ -47,7 +51,9 @@ Surface *halves_source() {
     return nullptr;
 }
 
-void draw_half(bool second) {
+enum HalvesPart { FIRST_HALF = 2, SECOND_HALF = 3, WHOLE = 4 }; // as in pica_lcd_blit.hlsl
+
+void draw_part(HalvesPart part, bool ends_frame) {
     flush();
     Surface *s = halves_source();
     if (!s || !halves.target) return;
@@ -56,19 +62,19 @@ void draw_half(bool second) {
     if (!cmd) fatal("GPU frame command buffer: %s", SDL_GetError());
     SDL_GPUColorTargetInfo ct{};
     ct.texture = halves.target;
-    ct.load_op = second ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+    ct.load_op = part == SECOND_HALF ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
     ct.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
     SDL_BindGPUGraphicsPipeline(pass, blit_pipeline);
-    const SDL_Rect area{0, second ? 0 : halves.h / 2, halves.w, halves.h / 2};
+    const SDL_Rect area{0, part == FIRST_HALF ? halves.h / 2 : 0, halves.w, part == WHOLE ? halves.h : halves.h / 2};
     SDL_SetGPUScissor(pass, &area);
     SDL_GPUTextureSamplerBinding source{s->tex, linear_clamp};
     SDL_BindGPUFragmentSamplers(pass, 0, &source, 1);
-    BlitUniforms u{{float(halves.w), float(halves.h), 0, 0}, {second ? 3 : 2, 0, 0, 0}};
+    BlitUniforms u{{float(halves.w), float(halves.h), 0, 0}, {int32_t(part), 0, 0, 0}};
     SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof u);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
-    if (!second) {
+    if (!ends_frame) {
         SDL_SubmitGPUCommandBuffer(cmd);
         return;
     }
@@ -141,8 +147,8 @@ bool halves_step(bool copy, uint32_t in, uint32_t out, uint32_t a, uint32_t b, u
         halves.on_gpu = halves.learned && halves_source();
     }
     if (halves.on_gpu) {
-        if (step == 1) open_halves_frame(), draw_half(false);
-        if (step == 4) draw_half(true);
+        if (step == 1) open_halves_frame(), draw_part(FIRST_HALF, false);
+        if (step == 4) draw_part(SECOND_HALF, true);
         if (step == std::size(HALVES) - 1) close_halves_frame();
     }
     const bool done = halves.on_gpu;
@@ -151,6 +157,22 @@ bool halves_step(bool copy, uint32_t in, uint32_t out, uint32_t a, uint32_t b, u
         halves.step = 0, halves.learned = true, halves.on_gpu = false;
     }
     return done;
+}
+
+// One eye's picture, from its target straight to a framebuffer; true if the CPU needn't do it.
+bool whole_view(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_dims, uint32_t flags) {
+    static const bool off = std::getenv("LGM2_CPU_HALVES") != nullptr;
+    if (!ok || off || interp_on || interp_wanted || !quantized_lcd || halves.step) return false;
+    if (in_dims != HALF_DIMS || out_dims != HALF_DIMS || flags != 0x00011000) return false;
+    halves.base[1] = in, halves.base[4] = out;
+    if (!halves_source()) return false;
+    const bool second = ++views % 2 == 0;
+    static bool reported = false;
+    if (!reported) LOG("gpu: showing stereo pictures without the CPU"), reported = true;
+    open_halves_frame();
+    draw_part(WHOLE, second);
+    close_halves_frame();
+    return true;
 }
 
 // Guest memory at [begin, end) gets new contents: whatever picture was due there is obsolete.
@@ -229,6 +251,11 @@ void limit_queued_frames() {
 }
 
 bool halves_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_dims, uint32_t flags) {
+    if (whole_view(in, out, in_dims, out_dims, flags)) return true;
+    if ((in_dims >> 16) == 320) { // the bottom screen comes after both views
+        if (views % 2) frame_drawn = true; // only one this time
+        views = 0;
+    }
     return halves_step(false, in, out, in_dims, out_dims, flags);
 }
 bool halves_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, uint32_t out_line) {

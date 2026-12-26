@@ -12,7 +12,7 @@ This guide starts once you have built the APK. For that part, see [Building for 
    "$ANDROID_HOME/platform-tools/adb" push dist/android/LM2-EUR.cxi /sdcard/Download/
    ```
 
-3. Open **LM2 Recompiled** and choose `LM2-EUR.cxi` in Downloads.
+3. Open **Luigi's Mansion 2** and choose `LM2-EUR.cxi` in Downloads.
 
 The app copies the image into its own folder, which takes about 850 MB. You can then delete the copy in Downloads. The app accepts only a decrypted `.cxi` of the European release. The build script creates it from your `.3ds` image.
 
@@ -21,7 +21,7 @@ The app copies the image into its own folder, which takes about 850 MB. You can 
 Turn the phone to change the layout.
 
 - **Upright:** the top screen is above, the touch screen below it, and the buttons underneath.
-- **Landscape:** one screen is large and the other is a small map. The `<>` button swaps them.
+- **Landscape:** the top screen is on the left and the touch screen on the right. L and R are beside them and the other buttons underneath. The `<>` button swaps the two sides. With a gamepad connected, the buttons disappear and the screens go from edge to edge.
 
 If rotation is locked on the phone, the app keeps the current orientation.
 
@@ -35,7 +35,7 @@ If rotation is locked on the phone, the app keeps the current orientation.
 | STA / SEL | Start / Select |
 | The game's bottom screen | Touch screen |
 
-The on-screen controls disappear while a gamepad is connected. The [default gamepad bindings](../README.md#windows-and-linux) are the same as on a PC.
+The on-screen controls disappear while a gamepad is connected. Touch the screen to bring back the **Controls** button for three seconds. It opens the menu for changing the bindings. The [default gamepad bindings](../README.md#windows-and-linux) are the same as on a PC.
 
 ## Language
 
@@ -61,6 +61,7 @@ The first time a scene appears, the phone compiles its shaders. This can pause t
 | "The copy failed" | Free about 1 GB on the phone and try again. |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed app was signed with another PC's key. Build on that PC or restore its `debug.keystore`. Uninstalling also works but deletes the saves. |
 | The screen doesn't turn | Turn on automatic rotation in Android. |
+| No sound for a moment after starting | Android sometimes fails to open the audio output. The app tries again by itself within a few seconds. If it stays silent, send the log. |
 | Short pauses in new scenes | These are shaders being compiled. They stop once a scene has been seen. |
 | The game runs slowly | Turn off power saving, which lowers the processor's speed. |
 
@@ -85,10 +86,11 @@ Put `KEY=VALUE` lines in a file called `debug.env` in the same folder as the log
 | `LGM2_DATA_DIR=test` | Uses separate saves and settings in a `test` folder |
 | `LGM2_ORIENTATIONS=Portrait` | Fixes the orientation. Use `LandscapeLeft LandscapeRight` for landscape. |
 | `LGM2_CPU_VERTEX=1` | Runs vertex programs on the CPU |
+| `LGM2_AUDIO_FAILURES=2` | Makes the first two attempts to open the audio output fail |
 
 ## How it differs from the PC version
 
 - The NDK's shaderc turns the game's vertex programs into Vulkan shaders, because DXC has no Android library. The shaders and Vulkan pipelines are kept between starts.
-- The two halves of the top screen are joined on the GPU instead of being read back to the CPU.
+- The two halves of the top screen are joined on the GPU instead of being read back to the CPU. So are the stereo pictures some menus draw.
 - Packed vertex attributes are off, because they crash the Adreno 740's driver.
 - The x64 vertex shader JIT is not available. Until a program's Vulkan shader is ready, the interpreter handles it.
